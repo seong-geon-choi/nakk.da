@@ -104,6 +104,15 @@
             android:exported="false"
             android:foregroundServiceType="location"/>
 
+        <!-- 앱 업데이트로 기록이 멈추면 다시 시작 안내 알림 -->
+        <receiver
+            android:name=".TrackingResumeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".CommuteAlarmService"
             android:exported="false"

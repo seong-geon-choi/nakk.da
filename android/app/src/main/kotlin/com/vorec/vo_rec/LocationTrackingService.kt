@@ -47,11 +47,17 @@ class LocationTrackingService : Service() {
         private const val MAX_ACCURACY_METERS = 1000f  // 이보다 부정확한 픽스는 제외
         // 정지 감지(배터리 절감): 반경 안에서 이 시간 이상 머물면 저전력 모드로 전환
         private const val STILL_ENTER_MS = 3 * 60 * 1000L   // 3분 이상 정지 시 진입
+        // 순항 이상 속도에서 위치가 끊겼을 때(터널) 시간만으로 정지 판정하기까지의 시간.
+        private const val STILL_ENTER_FAST_MS = 10 * 60 * 1000L
         private const val STILL_RADIUS_M = 40f              // 정지로 간주할 반경
         private const val STILL_INTERVAL_MS = 3 * 60 * 1000L // 정지 중 위치 확인 주기(저전력)
         // 위치 없이 시간만으로 정지 판정했을 때, 저전력 전환 전 이동 요청을 유지하는 시간.
         // (지하철 환승 대기 후 열차가 움직여도 움직임 센서가 반응하지 않아 역을 놓치는 문제)
         private const val STILL_CONFIRM_MS = 10 * 60 * 1000L
+        // 체류 합치기: 체류가 끝나고 이 시간 안에, 이 거리 안에서 다시 체류하면 하나로 합친다
+        // (실내 GPS 흔들림으로 반경을 잠깐 벗어나 체류가 둘로 나뉘는 문제).
+        private const val STAY_MERGE_GAP_MS = 2 * 60 * 1000L
+        private const val STAY_MERGE_DIST_M = 100f
 
         // ── 속도 적응형 저장(4단계) ────────────────────────────────
         // 정지·조업은 사용자 설정 거리, 그 이상은 속도 구간별 고정 거리로 저장해 고속
@@ -93,6 +99,16 @@ class LocationTrackingService : Service() {
         // 되돌아오는 점(A→B→A) 제거: 새 점이 직전 확정점 근처로 돌아오면 그 사이 점(B)을 버린다.
         private const val BOUNCE_WINDOW_MS = 2 * 60 * 1000L // B~새 점 사이가 이 시간 안일 때만
         private const val BOUNCE_RATIO = 0.5f              // A~새 점 거리 < B까지 거리 × 이 비율
+        // 거친 위치 무시: 최근 이 시간 안에 GPS(속도값 있는 정확한 위치)를 받았으면 거친 위치는 버린다.
+        // (주행 중 섞여 오는 기지국·와이파이 위치가 경로를 지그재그로 만드는 문제. 지하철 위치는 속도값이 없음)
+        private const val GNSS_GOOD_ACCURACY_M = 25f
+        private const val GNSS_RECENT_MS = 60_000L
+        // 점프 제거: 이 속도(m/s, 약 250km/h)를 넘어야 갈 수 있는 점은 튄 점으로 본다.
+        private const val MAX_PLAUSIBLE_SPEED_MPS = 70f
+        // 상대 점프: 이 속도(m/s, 약 108km/h)를 넘고 건너뛴 경로 속도의 JUMP_SPEED_RATIO배를 넘으면 튄 점
+        // (걷기·저속 중 와이파이 위치가 수십 m 튀었다 GPS로 돌아오는 경우).
+        private const val JUMP_MIN_SPEED_MPS = 30f
+        private const val JUMP_SPEED_RATIO = 5f
 
         fun getQuickLaunchMode(context: Context): String =
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -160,8 +176,15 @@ class LocationTrackingService : Service() {
 
     // 정지 감지 상태
     private var isStill = false
+    private var lastGnssMs = 0L // 마지막 GPS(속도값 있는 정확한 위치) 수신 시각(elapsedRealtime)
     private var stillUnconfirmed = false // 시간만으로 정지 판정 — 아직 이동 요청 유지 중
     private val switchToLowPower = Runnable { if (isStill) requestStillLowPower() }
+
+    /** 끝났지만 아직 기록하지 않은 체류 — 곧이어 근처에서 다시 체류하면 합친다. */
+    private class PendingStay(val loc: Location, val startMs: Long, val endMs: Long)
+    private var pendingStay: PendingStay? = null
+    private var stayLocation: Location? = null // 합쳐진 체류의 좌표(첫 체류 기준점)
+    private val flushPendingStayRunnable = Runnable { flushPendingStay() }
     private var anchorLocation: Location? = null  // 정지 판정 기준점
     private var anchorSinceMs = 0L                 // 기준점에 머물기 시작한 시각(elapsedRealtime)
     private var anchorSinceWallMs = 0L             // 같은 시각(wall clock) — 체류 시작 시각으로 기록
@@ -173,11 +196,15 @@ class LocationTrackingService : Service() {
     // 기준점에 STILL_ENTER_MS 동안 새 위치가 안 와도 정지로 판정한다.
     // 이동 중 요청은 최소 이동거리(minDistanceMeters) 필터가 있어 가만히 있으면 픽스가 오지 않으므로,
     // 픽스가 올 때만 판정하면 떠나는 순간에야 정지로 들어가 체류 시간이 0분이 된다.
-    private val stillCheck = Runnable {
+    // 순항 이상으로 달리던 중이면 터널처럼 위치만 끊긴 것일 수 있어 STILL_ENTER_FAST_MS까지 기다린다.
+    private val stillCheck: Runnable = Runnable {
         val enterIfStill = Runnable {
-            if (!isStill && anchorLocation != null &&
-                SystemClock.elapsedRealtime() - anchorSinceMs >= STILL_ENTER_MS
-            ) enterStill(confirmed = false)
+            if (!isStill && anchorLocation != null) {
+                val need = if (speedTier >= 2) STILL_ENTER_FAST_MS else STILL_ENTER_MS
+                val elapsed = SystemClock.elapsedRealtime() - anchorSinceMs
+                if (elapsed >= need) enterStill(confirmed = false)
+                else if (elapsed >= STILL_ENTER_MS) mainHandler.postDelayed(stillCheck, need - elapsed)
+            }
         }
         val flush = try { fusedClient?.flushLocations() } catch (_: Exception) { null }
         if (flush == null) enterIfStill.run()
@@ -204,6 +231,14 @@ class LocationTrackingService : Service() {
         // 지나치게 부정확한 네트워크 픽스 제외 (지하에서도 합리적인 점만 기록)
         if (location.hasAccuracy() && location.accuracy > MAX_ACCURACY_METERS) {
             diag(location, "drop_accuracy")
+            return
+        }
+        val nowMs = location.elapsedRealtimeNanos / 1_000_000L
+        if (location.hasSpeed() && location.hasAccuracy() && location.accuracy <= GNSS_GOOD_ACCURACY_M) {
+            lastGnssMs = nowMs
+        }
+        if (isCoarse(location) && lastGnssMs > 0L && nowMs - lastGnssMs <= GNSS_RECENT_MS) {
+            diag(location, "skip_coarse_gps")
             return
         }
         // 체류 중 반경 안의 위치는 흔들림 — 경로에 저장하지 않는다(체류 아이콘이 그 장소를 나타냄).
@@ -312,7 +347,7 @@ class LocationTrackingService : Service() {
     private fun acceptPoint(c: Location, threshold: Float) {
         val h = heldLocation
         val p = committedLocation
-        if (h != null && p != null && isBounce(p, h, c)) {
+        if (h != null && p != null && (isBounce(p, h, c) || isJump(p, h, c))) {
             diag(h, "drop_bounce")
             heldLocation = null
             lastSavedLocation = p
@@ -334,6 +369,19 @@ class LocationTrackingService : Service() {
         if (c.time - h.time > BOUNCE_WINDOW_MS) return false
         val back = p.distanceTo(c)
         return back < BOUNCE_RATIO * minOf(p.distanceTo(h), h.distanceTo(c))
+    }
+
+    /** p(확정)→h(보류)→c(새 점)에서 h→c는 불가능한(또는 p→c보다 훨씬 빠른) 속도인데
+     *  h를 건너뛴 p→c는 가능한 속도면 h는 튄 점. */
+    private fun isJump(p: Location, h: Location, c: Location): Boolean {
+        val dtH = (c.time - h.time) / 1000f
+        val dtP = (c.time - p.time) / 1000f
+        if (dtH <= 0f || dtP <= 0f) return false
+        val vHC = h.distanceTo(c) / dtH
+        val vPC = p.distanceTo(c) / dtP
+        if (vPC > MAX_PLAUSIBLE_SPEED_MPS) return false
+        return vHC > MAX_PLAUSIBLE_SPEED_MPS ||
+            (vHC > JUMP_MIN_SPEED_MPS && vHC > JUMP_SPEED_RATIO * vPC)
     }
 
     private fun commit(l: Location) {
@@ -376,6 +424,8 @@ class LocationTrackingService : Service() {
         if (location.elapsedRealtimeNanos / 1_000_000L - anchorSinceMs >= STILL_ENTER_MS) enterStill(confirmed = true)
     }
 
+    private fun accOf(l: Location): Float = if (l.hasAccuracy()) l.accuracy else 0f
+
     /** 정지 판정 반경 — 실내처럼 위치 오차가 크면 그만큼 넓혀 흔들림을 이동으로 보지 않는다. */
     private fun stillRadius(anchor: Location, location: Location): Float =
         maxOf(STILL_RADIUS_M, noiseMeters(anchor, location))
@@ -390,6 +440,18 @@ class LocationTrackingService : Service() {
         mainHandler.removeCallbacks(stillCheck)
         // 체류 시작 = 기준점에 도착한 시각(정지 판정까지 기다린 3분 포함).
         stillStartWallMs = if (anchorSinceWallMs > 0L) anchorSinceWallMs else System.currentTimeMillis()
+        // 직전 체류가 방금 끝났고 가까우면 이어서 하나의 체류로.
+        val p = pendingStay
+        val a = anchorLocation
+        // 거리 기준에 두 위치 중 큰 오차를 더한다 — 체류 직후 거친 위치가 기준점이 되어 옆에 따로 생기지 않게.
+        if (p != null && a != null && stillStartWallMs - p.endMs <= STAY_MERGE_GAP_MS &&
+            p.loc.distanceTo(a) <= STAY_MERGE_DIST_M + maxOf(accOf(p.loc), accOf(a))
+        ) {
+            mainHandler.removeCallbacks(flushPendingStayRunnable)
+            pendingStay = null
+            stillStartWallMs = p.startMs
+            stayLocation = p.loc
+        } else flushPendingStay()
         // 정지 진입 — 속도 구간을 조업(저속)으로 리셋(복귀 시 저속부터 다시 평가).
         smoothedSpeedMps = 0f
         speedTier = 0
@@ -434,11 +496,22 @@ class LocationTrackingService : Service() {
     }
 
     // 체류(정지) 구간을 종료 시점에 기록한다: 기준점 좌표 + 시작~종료 시각.
+    // 바로 기록하지 않고 보류 — 합칠 수 있는 시간(간격 + 정지 판정 3분)이 지나면 기록.
     private fun finalizeStay() {
         val anchor = anchorLocation ?: return
         if (stillStartWallMs <= 0L) return
-        saveStay(anchor.latitude, anchor.longitude, stillStartWallMs, System.currentTimeMillis())
+        flushPendingStay()
+        pendingStay = PendingStay(stayLocation ?: anchor, stillStartWallMs, System.currentTimeMillis())
+        stayLocation = null
         stillStartWallMs = 0L
+        mainHandler.postDelayed(flushPendingStayRunnable, STAY_MERGE_GAP_MS + STILL_ENTER_MS + 30_000L)
+    }
+
+    private fun flushPendingStay() {
+        mainHandler.removeCallbacks(flushPendingStayRunnable)
+        val p = pendingStay ?: return
+        pendingStay = null
+        saveStay(p.loc.latitude, p.loc.longitude, p.startMs, p.endMs)
     }
 
     private var requestedTier = -1 // 지금 요청 중인 이동 요청의 속도 구간
@@ -513,6 +586,9 @@ class LocationTrackingService : Service() {
         }
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(PREFS_ACTIVE_KEY, true).apply()
+        // 업데이트 후 '기록이 멈췄습니다' 알림이 남아 있으면 지운다(기록 재개됨).
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+            .cancel(TrackingResumeReceiver.NOTIFICATION_ID)
         pruneDiag()
 
         val filter = IntentFilter(Intent.ACTION_DATE_CHANGED)
@@ -538,6 +614,13 @@ class LocationTrackingService : Service() {
         val intervalMeters = (intent?.getIntExtra(EXTRA_INTERVAL, 100) ?: 100).toFloat()
         minDistanceMeters = intervalMeters
 
+        // 이미 기록 중이면(앱을 새로 열 때 다시 시작 명령이 옴) 체류·이동 상태를 유지하고 설정만 반영한다.
+        // 초기화하면 진행 중인 체류가 기록되지 않고 사라진다.
+        if (fusedClient != null) {
+            if (!isStill) requestMoving()
+            return START_STICKY
+        }
+
         // FusedLocationProvider: GPS+WiFi+기지국을 융합.
         // setWaitForAccurateLocation(false) → GPS 신호를 기다리지 않고 네트워크 위치도 즉시 수신
         // (지하철 등 GPS 음영에서도 WiFi/기지국 기반 위치 기록 가능)
@@ -559,6 +642,7 @@ class LocationTrackingService : Service() {
         mainHandler.removeCallbacks(stillCheck)
         mainHandler.removeCallbacks(switchToLowPower)
         if (isStill) { try { finalizeStay() } catch (_: Exception) {} }
+        try { flushPendingStay() } catch (_: Exception) {}
         try { flushHeld() } catch (_: Exception) {}
         try { fusedClient?.removeLocationUpdates(locationCallback) } catch (_: Exception) {}
         try { significantMotion?.let { sensorManager?.cancelTriggerSensor(motionListener, it) } } catch (_: Exception) {}
