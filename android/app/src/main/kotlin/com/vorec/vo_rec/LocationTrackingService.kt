@@ -452,13 +452,16 @@ class LocationTrackingService : Service() {
             stillStartWallMs = p.startMs
             stayLocation = p.loc
         } else flushPendingStay()
+        // 탈것(저속이동 이상)으로 오다 멈춘 경우만 확인 대기(지하철 환승). 걷다가 실내에서 멈추면
+        // 위치가 안 와서 매번 시간 판정이 되므로, 대기하면 깰 때마다 GPS가 10분 더 켜져 배터리 소모.
+        val wasRiding = speedTier >= 1
         // 정지 진입 — 속도 구간을 조업(저속)으로 리셋(복귀 시 저속부터 다시 평가).
         smoothedSpeedMps = 0f
         speedTier = 0
         // 방위 상태도 리셋 — 정지 후 복귀 첫 구간을 새 방위로 다시 추적.
         lastTravelBearing = null
         lastSavedBearing = null
-        if (confirmed) requestStillLowPower()
+        if (confirmed || !wasRiding) requestStillLowPower()
         else {
             stillUnconfirmed = true
             mainHandler.postDelayed(switchToLowPower, STILL_CONFIRM_MS)
