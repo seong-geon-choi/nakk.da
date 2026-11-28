@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.SharedPreferences
 import android.graphics.Bitmap
@@ -338,6 +339,9 @@ class WearMainActivity : ComponentActivity() {
             }
         })
         val startPage = prefs.getInt("start_page", 1).coerceIn(0, 2)
+        // 디버그 빌드 전용: tools/wear_capture.py가 폰 없이 화면을 캡처하도록 예시 데이터를 넣는다.
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
+            intent.getBooleanExtra("demo", false)) loadDemo(intent)
         setContent {
             MaterialTheme {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -919,6 +923,34 @@ class WearMainActivity : ComponentActivity() {
             try { getSystemService(NotificationManager::class.java)?.cancel(ONGOING_ID) } catch (_: Exception) {}
         }
         super.onDestroy()
+    }
+
+    /** 캡처용 예시 데이터(디버그 빌드 + extra "demo"일 때만). demo_n=어종 수, demo_page=시작 페이지,
+     *  demo_cam=photo|video|rec|blackbox(폰 카메라 실행 상태), demo_dim=요약(어둡게) 화면. */
+    private fun loadDemo(i: Intent) {
+        val n = i.getIntExtra("demo_n", 2).coerceIn(1, 2)
+        names = listOf("우럭", "노래미").take(n)
+        counts = listOf(12, 5).take(n)
+        lastCatchAt = System.currentTimeMillis() - 17 * 60_000L
+        chartNames = names
+        chartHours = listOf(
+            IntArray(24).also { it[6] = 2; it[7] = 4; it[8] = 3; it[9] = 1; it[10] = 2 },
+            IntArray(24).also { it[7] = 1; it[8] = 2; it[10] = 2 },
+        ).take(n)
+        tideMins = listOf(5 * 60 + 40, 11 * 60 + 55)
+        tideLevels = listOf(42, 618)
+        val cam = i.getStringExtra("demo_cam")
+        if (cam != null) {
+            cameraLaunched = true
+            camVideo = cam != "photo"
+            camBlackbox = cam == "blackbox"
+            camRecording = cam == "rec" || cam == "blackbox"
+            recStartAt = SystemClock.elapsedRealtime() - 83_000L
+        }
+        val page = i.getIntExtra("demo_page", if (cam != null) 2 else -1)
+        if (page >= 0) pageRequest = page
+        // onResume의 wakeBright()가 dimmed를 끄므로 그 뒤에 켠다.
+        if (i.getBooleanExtra("demo_dim", false)) dimHandler.postDelayed({ dimmed = true }, 800)
     }
 
     private fun showToast(msg: String) {
