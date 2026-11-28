@@ -98,6 +98,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   // 드래그 중 실시간 위치. 지도 위젯 좌표 변환용 키.
   final GlobalKey _mapStackKey = GlobalKey();
   int? _draggingPin;
+  int? _draggingFav; // 길게 눌러 옮기는 중인 즐겨찾기 인덱스(위치는 _dragLatLng 공용)
   LatLng? _dragLatLng;
   // 시간대 필터: 하루 중 [시작, 종료] 분(0~1440)에 해당하는 지점만 표시.
   // null이면 필터 없음(전체 표시). _showTimeFilter로 상단 바를 접고 편다.
@@ -1747,9 +1748,33 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _showToastMessage('드래그하여 지점 위치를 옮기세요');
   }
 
+  /// 즐겨찾기를 길게 누르면 이동 모드(별이 커짐) — 끌어서 놓으면 그 위치로 저장.
+  void _onFavDragStart(int index) {
+    setState(() {
+      _draggingFav = index;
+      _dragLatLng = null; // 첫 이동 전까지는 저장된 위치 유지
+    });
+    _showToastMessage('드래그하여 즐겨찾기 위치를 옮기세요');
+  }
+
+  Future<void> _onFavDragEnd(int index) async {
+    final latlng = _dragLatLng;
+    setState(() {
+      _draggingFav = null;
+      _dragLatLng = null;
+    });
+    if (latlng == null || index >= _favorites.length) return;
+    final points = [..._favorites];
+    points[index] =
+        points[index].copyWith(lat: latlng.latitude, lng: latlng.longitude);
+    if (await _saveFavData(_favData.copyWith(points: points)) && mounted) {
+      _showToastMessage('즐겨찾기 위치를 이동했습니다');
+    }
+  }
+
   /// 드래그 중: 손가락 화면 좌표를 지도 위경도로 변환해 핀을 따라 이동.
   void _onPinDragUpdate(Offset globalPosition) {
-    if (_draggingPin == null) return;
+    if (_draggingPin == null && _draggingFav == null) return;
     final box = _mapStackKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
     final local = box.globalToLocal(globalPosition);
@@ -2120,20 +2145,27 @@ class _MapScreenState extends ConsumerState<MapScreen>
                         ),
                   ],
                 ),
-              // 즐겨찾기 포인트: ⭐ 마커, 확대(줌 12 이상)하면 이름도 표시. 탭하면 정보·수정·삭제.
+              // 즐겨찾기 포인트: ⭐ 마커, 확대(줌 12 이상)하면 이름도 표시. 탭하면 정보·수정·삭제,
+              // 길게 눌러 끌면 위치 이동.
               if (_showFavorites && _favorites.isNotEmpty)
                 MarkerLayer(
                   markers: [
                     for (var i = 0; i < _favorites.length; i++)
                       if (!_hiddenFavCats.contains(_favorites[i].category))
                       Marker(
-                        point: LatLng(_favorites[i].lat, _favorites[i].lng),
+                        point: (i == _draggingFav && _dragLatLng != null)
+                            ? _dragLatLng!
+                            : LatLng(_favorites[i].lat, _favorites[i].lng),
                         // 별(26)이 좌표 정중앙에 오도록 위 26 빈칸 + 별 + 아래 이름칸(26).
                         width: 120,
                         height: 78,
                         child: GestureDetector(
                           behavior: HitTestBehavior.deferToChild,
                           onTap: () => _showFavoriteSheet(i),
+                          onLongPressStart: (_) => _onFavDragStart(i),
+                          onLongPressMoveUpdate: (d) =>
+                              _onPinDragUpdate(d.globalPosition),
+                          onLongPressEnd: (_) => _onFavDragEnd(i),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -2145,8 +2177,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                   shape: BoxShape.circle,
                                   color: Color(_favData
                                       .colorOf(_favorites[i].category)),
-                                  border: Border.all(
-                                      color: Colors.white, width: 1.5),
+                                  // 이동 중이면 빨간 굵은 테두리.
+                                  border: _draggingFav == i
+                                      ? Border.all(
+                                          color: const Color(0xFFD32F2F),
+                                          width: 3)
+                                      : Border.all(
+                                          color: Colors.white, width: 1.5),
                                   boxShadow: const [
                                     BoxShadow(
                                         blurRadius: 3,

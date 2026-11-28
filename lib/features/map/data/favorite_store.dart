@@ -19,12 +19,13 @@ class FavoritePoint {
     this.category = FavoriteStore.defaultCategory,
   });
 
-  FavoritePoint copyWith({String? name, String? memo, String? category}) =>
+  FavoritePoint copyWith(
+          {String? name, String? memo, String? category, double? lat, double? lng}) =>
       FavoritePoint(
         name: name ?? this.name,
         memo: memo ?? this.memo,
-        lat: lat,
-        lng: lng,
+        lat: lat ?? this.lat,
+        lng: lng ?? this.lng,
         created: created,
         category: category ?? this.category,
       );
