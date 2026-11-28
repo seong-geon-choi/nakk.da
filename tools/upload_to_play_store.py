@@ -17,6 +17,8 @@
   3) Google Play Android Developer API 사용 설정
 """
 import argparse
+import os
+import re
 import socket
 import sys
 
@@ -167,10 +169,23 @@ def main() -> int:
             version_codes.append(response["versionCode"])
             print(f"[2/4] 번들 업로드 완료: {aab} → versionCode={response['versionCode']}")
 
+        # 출시 이름: 폰 p2081 / 워치 w2081 (워치 versionCode = 100000 + 폰 번호) + versionName
+        prefix = "w" if args.track.startswith("wear:") else "p"
+        vname = ""
+        pubspec = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pubspec.yaml")
+        try:
+            with open(pubspec, encoding="utf-8") as f:
+                m = re.search(r"^version:\s*([^+\s]+)\+", f.read(), re.M)
+                vname = f" ({m.group(1)})" if m else ""
+        except OSError:
+            pass
+        name = "/".join(f"{prefix}{int(vc) % 100000}" for vc in version_codes) + vname
         release = {
+            "name": name,
             "status": args.status,
             "versionCodes": [str(vc) for vc in version_codes],
         }
+        print(f"      출시 이름: {name}")
         if args.notes_file:
             with open(args.notes_file, encoding="utf-8") as f:
                 text = f.read().strip()
