@@ -32,10 +32,13 @@ android {
         minSdk = 30
         // Play 타깃 API 요구치(API 35). compileSdk와 일치.
         targetSdk = 35
-        // Wear 번들 versionCode는 폰(2077)보다 크고 고유해야 함(Play 규칙: 폼팩터 무관
-        // 패키지 내 versionCode 고유 + 워치 ≥ 폰). 2078→2080: 폰 2079에 맞춰 상향(글꼴 크기 수정).
-        versionCode = 2080
-        versionName = "3.14.4"
+        // 버전은 pubspec.yaml(폰)에서 가져온다. versionCode는 폼팩터와 무관하게 패키지 안에서
+        // 고유해야 하므로 워치 = 100000 + 폰 번호(예: 폰 2081 ↔ 워치 102081, 출시 이름 p2081/w2081).
+        // 워치만 단독 제출할 때도 그 시점의 폰 번호를 쓴다.
+        val phoneVersion = Regex("""^version:\s*([^+\s]+)\+(\d+)""", RegexOption.MULTILINE)
+            .find(rootProject.file("../pubspec.yaml").readText())!!.groupValues
+        versionCode = 100000 + phoneVersion[2].toInt()
+        versionName = phoneVersion[1]
     }
 
     buildFeatures {
