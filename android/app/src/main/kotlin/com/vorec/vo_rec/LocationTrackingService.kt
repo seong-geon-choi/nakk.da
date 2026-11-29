@@ -347,8 +347,9 @@ class LocationTrackingService : Service() {
     private fun acceptPoint(c: Location, threshold: Float) {
         val h = heldLocation
         val p = committedLocation
-        if (h != null && p != null && (isBounce(p, h, c) || isJump(p, h, c))) {
-            diag(h, "drop_bounce")
+        val superseded = h != null && isSuperseded(h, c)
+        if (h != null && p != null && (superseded || isBounce(p, h, c) || isJump(p, h, c))) {
+            diag(h, if (superseded) "drop_coarse" else "drop_bounce")
             heldLocation = null
             lastSavedLocation = p
             // 튄 점이 정지 기준점이었으면 새 점으로 옮긴다(체류가 튄 자리에 기록되지 않게).
@@ -363,6 +364,13 @@ class LocationTrackingService : Service() {
         lastSavedLocation = c
         lastSavedBearing = lastTravelBearing ?: lastSavedBearing
     }
+
+    /** 보류점 h가 거친 위치(와이파이·기지국)이고 곧이어 온 정확한 c가 h의 오차 범위 안이면,
+     *  h는 c와 같은 곳을 부정확하게 가리킨 것 — c로 대체(실내 진입 직후 치우친 와이파이 위치).
+     *  지하철처럼 거친 점끼리 멀리 이어지는 경우는 c도 거칠어 해당하지 않는다. */
+    private fun isSuperseded(h: Location, c: Location): Boolean =
+        isCoarse(h) && !isCoarse(c) && c.time - h.time <= BOUNCE_WINDOW_MS &&
+            h.distanceTo(c) <= h.accuracy
 
     /** p(확정)→h(보류)→c(새 점)에서 c가 h 직후 p 근처로 돌아왔으면 h는 튄 점. */
     private fun isBounce(p: Location, h: Location, c: Location): Boolean {
