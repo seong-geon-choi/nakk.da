@@ -622,6 +622,19 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
     _finishWithCaptured();
   }
 
+  /// 뒤로가기: 저장 중이면 기다리게 하고, 녹화 중이면 끝낸 뒤 찍어 둔 것과 함께 닫는다.
+  Future<void> _onBack() async {
+    if (_bbSaving) {
+      _showToast('저장 중입니다. 잠시 후 다시 눌러 주세요');
+      return;
+    }
+    if (_isRecording) {
+      if (!_blackbox) return _stopRecording(); // 일반 동영상: 저장하고 닫힌다
+      await _bbEnd();
+    }
+    _finishWithCaptured();
+  }
+
   // 누적한 촬영 목록을 반환하며 화면을 닫는다(비어 있어도 목록으로 반환).
   void _finishWithCaptured() {
     if (mounted) Navigator.of(context).pop<List<ShotResult>>(_captured);
@@ -808,6 +821,8 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
 
   // ── 블랙박스 ──────────────────────────────────────────────
 
+  static const _kStopTimeout = Duration(seconds: 8);
+
   /// 조각 길이: 저장 길이 이상이어야 '끝난 조각 1개 + 현재 조각'으로 N분을 덮는다.
   Duration get _bbSegLen => Duration(minutes: math.max(5, _bbMinutes));
 
@@ -823,7 +838,8 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
     _bbBusy = true;
     _bbSegTimer?.cancel();
     try {
-      final f = await ctrl.stopVideoRecording();
+      // 카메라가 녹화를 끝내지 못하면(오류) 응답이 영영 없어 '저장 중'에 멈추므로 시간 제한.
+      final f = await ctrl.stopVideoRecording().timeout(_kStopTimeout);
       _bbSegs.add(f.path);
       await ctrl.startVideoRecording(
           onAvailable: widget.watchPreview ? _onPreviewFrame : null);
@@ -898,7 +914,7 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
     VideoTools.screen(keepOn: false);
     if (mounted) setState(() => _isRecording = false);
     try {
-      final f = await _ctrl?.stopVideoRecording();
+      final f = await _ctrl?.stopVideoRecording().timeout(_kStopTimeout);
       if (f != null) _deleteQuiet(f.path);
     } catch (_) {}
     for (final p in _bbSegs) {
@@ -1023,7 +1039,14 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
           ),
         );
 
-    return Scaffold(
+    return PopScope(
+      // 녹화 중이거나 찍어 둔 것이 있으면 뒤로가기를 가로채 정리한 뒤 결과와 함께 닫는다
+      // (그냥 닫으면 블랙박스 녹화가 멈추지 않고 남아 다음 녹화·저장이 멈추고, 저장분이 메모에 안 들어감).
+      canPop: !_isRecording && !_bbSaving && _captured.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onBack();
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: Listener(
         // 블랙박스 녹화 중 화면을 만지면 밝기 복구(10초 뒤 다시 최저).
@@ -1494,7 +1517,7 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
         ],
       ),
       ),
-    );
+    ));
   }
 }
 
