@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""워치 화면 자동 캡처 — 제출 전 글꼴 잘림·원형 화면 점검용(docs/wear-release-checklist.md 3절).
+"""워치 화면 자동 캡처 — 제출 전 글꼴 잘림·원형 화면 점검용(dev-docs/wear-release-checklist.md 3절).
 
 워치 에뮬레이터에서 글꼴 1.0과 1.3(최대)으로 주요 화면을 PNG로 저장하고,
 원형 테두리를 그린 비교 시트(sheet.png: 화면별 1.0 | 1.3)를 만든다.

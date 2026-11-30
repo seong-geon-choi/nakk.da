@@ -57,7 +57,7 @@ lib/core/vworld_key.dart
 # ── 로컬 작업 메모/지침 (저장소에서 제외) ──────────────────────
 CLAUDE.md
 context.md
-docs/*.md
+dev-docs/*.md
 next.txt
 
 # ── 어류 도감 이미지 작업 백업 (로컬 전용) ─────────────────────

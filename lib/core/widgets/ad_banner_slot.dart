@@ -10,7 +10,7 @@ import '../../features/settings/presentation/settings_provider.dart';
 /// 차지하지 않는다(개발자 메뉴의 '광고 노출' 토글로 제어).
 ///
 /// AdMob 배너(`google_mobile_ads`)를 직접 로드한다. 로드 전/실패 시에는 표준
-/// 배너 높이(50)를 예약해 레이아웃 흔들림을 막는다 — docs/ad-mediation-plan.md 부록.
+/// 배너 높이(50)를 예약해 레이아웃 흔들림을 막는다 — dev-docs/ad-mediation-plan.md 부록.
 class AdBannerSlot extends ConsumerStatefulWidget {
   const AdBannerSlot({super.key});
 

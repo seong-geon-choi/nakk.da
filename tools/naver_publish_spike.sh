@@ -2,7 +2,7 @@
 # 네이버 카페 글쓰기 API spike (블로그 API는 2020-05 종료되어 카페 단독으로 확정)
 # 목적: (1) 카페 글쓰기가 앱 소유자 토큰으로 검수 전 동작하는지
 #       (2) 응답에 작성된 글 URL/식별자가 오는지
-#       (docs/blog-publish-plan.md §5)
+#       (dev-docs/blog-publish-plan.md §5)
 #
 # 비밀값은 채팅/소스에 남기지 말고 환경변수로 주입해 실행하세요.
 # 흐름: authorization code 교환 → (선택) 게시판 목록 조회 → 카페 글쓰기 → 응답 raw 출력
@@ -79,4 +79,4 @@ echo "확인 포인트:"
 echo "  - [2]/[3] 호출이 200인가, 아니면 권한/검수 오류인가? → 검수 선행 필요 여부 확정"
 echo "  - [3] 응답에 글 URL 또는 articleid 등 식별자가 있는가? → 발행 후 링크 제공 가능 여부"
 echo "  - 한글 인코딩 정상인가(깨짐 사례 보고됨)"
-echo "  - 결과를 docs/blog-publish-plan.md §2 '미확정'에 반영"
+echo "  - 결과를 dev-docs/blog-publish-plan.md §2 '미확정'에 반영"

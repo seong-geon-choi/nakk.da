@@ -1,0 +1,47 @@
+# 낚.다 사용 설명서 — GitHub Pages(master 브랜치 /docs, Jekyll)
+# 테마: just-the-docs (왼쪽 메뉴·검색). 내부 개발 문서는 저장소 루트의 dev-docs/에 있다.
+title: 낚.다 사용 설명서
+description: 낚시 기록 앱 '낚.다' 사용 방법 안내
+lang: ko
+markdown: kramdown
+kramdown:
+  input: GFM
+  hard_wrap: false
+url: "https://seong-geon-choi.github.io"
+baseurl: "/nakk.da"
+
+remote_theme: just-the-docs/just-the-docs@v0.10.0
+plugins:
+  - jekyll-remote-theme
+  - jekyll-seo-tag
+
+color_scheme: light
+search_enabled: true
+search:
+  heading_level: 3
+  previews: 2
+  button: true
+heading_anchors: true
+back_to_top: true
+back_to_top_text: "맨 위로"
+
+aux_links:
+  "Play 스토어에서 받기": "https://play.google.com/store/apps/details?id=com.sgchoisg.nakkda"
+aux_links_new_tab: true
+
+footer_content: '앱 3.15 기준으로 작성했습니다. · <a href="https://seong-geon-choi.github.io/nakk.da/privacy_policy.html">개인정보처리방침</a>'
+
+callouts_level: quiet
+callouts:
+  note:
+    title: 참고
+    color: blue
+  tip:
+    title: 팁
+    color: green
+  warning:
+    title: 주의
+    color: yellow
+
+exclude:
+  - README.md

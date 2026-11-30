@@ -124,9 +124,9 @@ flutter pub run flutter_launcher_icons
 
 | 문서 | 설명 |
 |------|------|
-| [docs/prd.md](docs/prd.md) | 제품 요구사항 정의서 |
-| [docs/architecture.md](docs/architecture.md) | 아키텍처 설계서 |
-| [docs/screens.md](docs/screens.md) | 화면 설계서 |
+| [dev-docs/prd.md](dev-docs/prd.md) | 제품 요구사항 정의서 |
+| [dev-docs/architecture.md](dev-docs/architecture.md) | 아키텍처 설계서 |
+| [dev-docs/screens.md](dev-docs/screens.md) | 화면 설계서 |
 
 ---
 
