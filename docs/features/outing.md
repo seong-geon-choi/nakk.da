@@ -15,6 +15,11 @@ permalink: /features/outing/
 
 ## 입력 항목
 
+| 선사 정보 | 태클·최종 조과 |
+|:---:|:---:|
+| ![선사 정보]({{ site.baseurl }}/assets/img/app-outing-edit.jpg){: width="270" } | ![태클·최종 조과]({{ site.baseurl }}/assets/img/app-outing-tackle.jpg){: width="270" } |
+
+
 카드를 누르면 **출조 정보** 입력 화면이 열립니다.
 
 ### 선사 정보

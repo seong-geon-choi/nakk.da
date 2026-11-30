@@ -11,6 +11,11 @@ permalink: /start/home/
 
 ## 화면 구성
 
+| 첫 화면 | 경로 기록 중 |
+|:---:|:---:|
+| ![첫 화면]({{ site.baseurl }}/assets/img/app-home.jpg){: width="300" } | ![경로 기록 중]({{ site.baseurl }}/assets/img/app-home-tracking.jpg){: width="300" } |
+
+
 | 위치 | 내용 |
 |---|---|
 | **맨 위 날짜** | 누르면 [메모 목록]({{ site.baseurl }}/features/records/)(날짜별 기록 전체)으로 이동합니다. |

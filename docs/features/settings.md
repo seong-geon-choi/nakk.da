@@ -9,6 +9,15 @@ permalink: /features/settings/
 
 첫 화면 아래 **설정**에 있는 항목을 순서대로 정리했습니다.
 
+| 설정 (위) | 설정 (가운데) | 설정 (아래) |
+|:---:|:---:|:---:|
+| ![설정 (위)]({{ site.baseurl }}/assets/img/app-settings-1.jpg){: width="230" } | ![설정 (가운데)]({{ site.baseurl }}/assets/img/app-settings-2.jpg){: width="230" } | ![설정 (아래)]({{ site.baseurl }}/assets/img/app-settings-3.jpg){: width="230" } |
+
+| 동영상 모드 | 어종 목록 관리 | 권한 점검 |
+|:---:|:---:|:---:|
+| ![동영상 모드]({{ site.baseurl }}/assets/img/app-settings-video.jpg){: width="230" } | ![어종 목록 관리]({{ site.baseurl }}/assets/img/app-settings-species.jpg){: width="230" } | ![권한 점검]({{ site.baseurl }}/assets/img/app-settings-permissions.jpg){: width="230" } |
+
+
 | 구역 | 항목 | 설명 |
 |---|---|---|
 | **표시** | 메모 입력 항목 | 낚시(최소) / 낚시(상세) / 일반메모 → [메모]({{ site.baseurl }}/features/memo/) |

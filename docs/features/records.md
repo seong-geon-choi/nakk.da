@@ -11,16 +11,23 @@ permalink: /features/records/
 
 ## 메모 목록
 
+![메모 목록]({{ site.baseurl }}/assets/img/app-records-list.jpg){: width="270" }
+
 - 날짜별 메모가 연도별로 나옵니다. 누르면 그날 메모로 이동합니다.
 - 메모를 길게 눌러 **이름 변경 / 복사 / 삭제**를 할 수 있습니다.
   - 삭제할 때 **연결된 사진도 함께 삭제**를 고르면 그 메모에 붙은 사진까지 지웁니다.
 
 ## 검색
 
-목록 위쪽 **검색**에서 **메모·어종·장소**로 찾습니다. **기간** 필터로 범위를 좁힐 수 있습니다.
+목록 위쪽 **검색**에서 **메모·어종·장소**로 찾습니다. **기간** 필터와 **어종** 버튼으로 범위를 좁힐 수 있습니다.
+
+![검색]({{ site.baseurl }}/assets/img/app-records-search.jpg){: width="270" }
+
 예: "갑오징어", "오천항", "들물"
 
 ## 조과 통계
+
+![조과 통계]({{ site.baseurl }}/assets/img/app-records-stats.jpg){: width="270" }
 
 목록 위쪽 **조과 통계**에서 메모에 기록한 어종·마릿수·길이를 모아 봅니다.
 
@@ -29,6 +36,8 @@ permalink: /features/records/
 - **어종별 조과**, **월별 마릿수**
 
 ## 어류 도감
+
+![어류 도감]({{ site.baseurl }}/assets/img/app-records-dogam.jpg){: width="270" }
 
 목록 위쪽 **어류 도감**에서 잡은 어종을 모읍니다.
 

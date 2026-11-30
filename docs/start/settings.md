@@ -11,6 +11,11 @@ permalink: /start/settings/
 
 ## 꼭 해 두면 좋은 것
 
+| 설정 (위) | 설정 (가운데) | 설정 (아래) |
+|:---:|:---:|:---:|
+| ![설정 (위)]({{ site.baseurl }}/assets/img/app-settings-1.jpg){: width="230" } | ![설정 (가운데)]({{ site.baseurl }}/assets/img/app-settings-2.jpg){: width="230" } | ![설정 (아래)]({{ site.baseurl }}/assets/img/app-settings-3.jpg){: width="230" } |
+
+
 | 설정 | 추천 | 이유 |
 |---|---|---|
 | **조과 카운터 › 카운트할 어종** | 주로 잡는 어종 1~2개 | 카운터·알림·워치에 이 어종 버튼이 나옵니다. 한 칸을 비우면 1개만 표시됩니다. |

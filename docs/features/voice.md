@@ -21,6 +21,8 @@ permalink: /features/voice/
 
 ## 빠른 실행 (흔들기)
 
+![빠른 실행 설정]({{ site.baseurl }}/assets/img/app-settings-quick.jpg){: width="270" }
+
 폰을 **1.5초 안에 3번 흔들면** 정해 둔 동작이 바로 실행됩니다.
 
 1. **설정 › 빠른 실행 › 실행 방법**에서 **화면 흔들기**를 켭니다.

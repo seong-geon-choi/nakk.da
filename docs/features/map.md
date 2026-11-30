@@ -11,6 +11,11 @@ permalink: /features/map/
 
 ## 지도에 보이는 것
 
+| 이동 경로·즐겨찾기 | 위성 지도 |
+|:---:|:---:|
+| ![이동 경로·즐겨찾기]({{ site.baseurl }}/assets/img/app-map-route.jpg){: width="270" } | ![위성 지도]({{ site.baseurl }}/assets/img/app-map-satellite.jpg){: width="270" } |
+
+
 | 표시 | 설명 |
 |---|---|
 | **이동 경로** | [경로 기록]({{ site.baseurl }}/features/tracking/)으로 남긴 선. 이동거리·시간이 함께 나옵니다. |
@@ -30,9 +35,16 @@ permalink: /features/map/
 
 ## 조위·시간당 조과
 
+![조위·시간당 조과 그래프]({{ site.baseurl }}/assets/img/app-map-tide-chart.jpg){: width="270" }
+
 **조위 · 시간당 조과** 그래프에서 그날 물 높이 변화와 시간대별 조과를 함께 봅니다. 어느 물때에 입질이 많았는지 알 수 있습니다.
 
 ## 즐겨찾기 포인트
+
+| 즐겨찾기 추가 | 즐겨찾기 정보 |
+|:---:|:---:|
+| ![즐겨찾기 추가]({{ site.baseurl }}/assets/img/app-map-favorite-add.jpg){: width="270" } | ![즐겨찾기 정보]({{ site.baseurl }}/assets/img/app-map-favorite-detail.jpg){: width="270" } |
+
 
 - **추가**: 지도를 **길게 누르면** 그 자리에 즐겨찾기를 추가합니다. 이름(예: 삼길포 방파제 끝), 메모(예: 갑오징어, 들물 때 좋음), **카테고리**를 정할 수 있습니다. **+ 새 카테고리**로 분류를 만들 수 있습니다.
 - **수정·삭제**: 즐겨찾기를 눌러 **즐겨찾기 수정** 또는 **삭제**합니다.

@@ -16,6 +16,8 @@ permalink: /features/watermark/
 
 ## 꾸미기
 
+![워터마크 설정]({{ site.baseurl }}/assets/img/app-watermark-settings.jpg){: width="270" }
+
 **설정 › 사진 워터마크 › 워터마크 설정**에서 바꿉니다.
 
 ### 템플릿 3개

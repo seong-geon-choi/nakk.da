@@ -10,6 +10,11 @@ permalink: /watch/settings/
 휴대폰의 **설정 › 워치 › 워치 앱 설정**에서 바꿉니다. 워치의 낚.다 앱에 적용되며, 워치가 연결돼 있지 않으면 다음 연결 때 반영됩니다.
 (워치 전체 밝기 같은 시스템 설정은 바꿀 수 없습니다.)
 
+
+| 워치 앱 설정 (위) | 워치 앱 설정 (아래) |
+|:---:|:---:|
+| ![워치 앱 설정 (위)]({{ site.baseurl }}/assets/img/app-watch-settings-1.jpg){: width="270" } | ![워치 앱 설정 (아래)]({{ site.baseurl }}/assets/img/app-watch-settings-2.jpg){: width="270" } |
+
 ## 화면
 
 | 항목 | 설명 |

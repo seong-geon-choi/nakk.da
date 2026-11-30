@@ -14,6 +14,11 @@ permalink: /start/permissions/
 
 ## 1. 메모 저장 폴더 지정 (필수)
 
+| 저장 폴더 안내 | 권한 점검 |
+|:---:|:---:|
+| ![저장 폴더 안내]({{ site.baseurl }}/assets/img/app-start-folder.jpg){: width="230" } | ![권한 점검]({{ site.baseurl }}/assets/img/app-settings-permissions.jpg){: width="230" } |
+
+
 처음 실행하면 **메모를 저장할 폴더**를 고르라는 안내가 나옵니다.
 낚.다의 모든 기록(메모, 조과 카운트, 사진 연결 정보)은 이 폴더에 **날짜별 파일**로 저장됩니다.
 
@@ -24,6 +29,11 @@ permalink: /start/permissions/
 예: `내 파일 › 내장 저장공간 › Documents › nakkda` 처럼 알아보기 쉬운 폴더를 새로 만들어 지정하면 나중에 백업·이동이 편합니다.
 
 ## 2. 권한
+
+| 첫 실행 권한 화면 | 위치 정보 사용 안내 |
+|:---:|:---:|
+| ![첫 실행 권한 화면]({{ site.baseurl }}/assets/img/app-start-permissions.jpg){: width="230" } | ![위치 정보 사용 안내]({{ site.baseurl }}/assets/img/app-start-location-disclosure.jpg){: width="230" } |
+
 
 권한은 **설정 › 권한 › 권한 점검**에서 한눈에 확인하고 다시 허용할 수 있습니다(예: "5 / 6 허용됨").
 
@@ -40,7 +50,7 @@ permalink: /start/permissions/
 위치는 **앱 사용 중 허용**이면 충분합니다. 경로 기록과 조과 카운터는 실행 중에 상단 알림을 띄워 두는 방식으로 동작하므로 "항상 허용"을 요구하지 않습니다. 알림에서 언제든 바로 끌 수 있습니다.
 
 {: .note }
-날씨·물때 정보를 가져올 때 현재 위치 좌표가 공공 데이터 서비스(기상청·국립해양조사원 등)로 전송됩니다.
+날씨·물때 정보를 가져올 때 현재 위치 좌표가 외부 서비스(Open-Meteo, 국립해양조사원)로 전송됩니다.
 
 ## 다음 단계
 
