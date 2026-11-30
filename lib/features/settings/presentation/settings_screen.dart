@@ -23,6 +23,9 @@ import '../../../core/services/video_tools.dart';
 import '../../permission/presentation/permission_center.dart';
 import '../../permission/presentation/permission_items.dart';
 
+/// 사용 설명서(GitHub Pages, 저장소 docs/).
+const _kManualUrl = 'https://seong-geon-choi.github.io/nakk.da/';
+
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
@@ -452,6 +455,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
             const SizedBox(height: 16),
             const _SectionHeader(label: 'About'),
+            ListTile(
+              leading: const Icon(Icons.menu_book_outlined),
+              title: const Text('사용 설명서'),
+              subtitle: const Text('기능별 사용법과 문제 해결 (웹)'),
+              trailing: const Icon(Icons.open_in_new),
+              onTap: () async {
+                final ok = await launchUrl(Uri.parse(_kManualUrl),
+                    mode: LaunchMode.externalApplication);
+                if (!ok && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('사용 설명서를 열 수 없습니다')));
+                }
+              },
+            ),
             _AboutTile(),
             // 후원하기 기능 숨김(광고로 대체 예정). 복원하려면 아래 블록 주석 해제.
             // const SizedBox(height: 16),
