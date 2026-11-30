@@ -25,7 +25,7 @@ class DogamScreen extends ConsumerWidget {
     final async = ref.watch(dogamProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('어류 도감')),
-      bottomNavigationBar: const AdBannerSlot(),
+      bottomNavigationBar: const AdBannerSlot(AdPlacement.dogam),
       body: async.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => EmptyStateView(

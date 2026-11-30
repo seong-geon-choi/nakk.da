@@ -103,7 +103,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             ),
         ],
       ),
-      bottomNavigationBar: const AdBannerSlot(),
+      bottomNavigationBar: const AdBannerSlot(AdPlacement.search),
       body: hitsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => EmptyStateView(

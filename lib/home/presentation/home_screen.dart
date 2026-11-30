@@ -1902,7 +1902,7 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
           // 지난 날짜(돌아보기)에만 배너. 오늘(낚시 중) 화면엔 두지 않는다.
           // 목록 끝이 아니라 여기(본문 아래)에 두는 이유: 목록 끝은 떠 있는
           // 버튼(현장 정보·경로 기록·카운터)에 가려질 수 있어 광고 정책 위반 소지.
-          if (!_isToday) const AdBannerSlot(inline: true),
+          if (!_isToday) const AdBannerSlot(AdPlacement.memoPast, inline: true, gap: 0),
         ],
       ),
       bottomNavigationBar: _ActionBar(

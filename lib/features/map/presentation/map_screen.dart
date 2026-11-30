@@ -2945,7 +2945,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ],
       ),
           ),
-          const AdBannerSlot(),
+          const AdBannerSlot(AdPlacement.map),
         ],
       ),
     );

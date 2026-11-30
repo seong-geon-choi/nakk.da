@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../ads/ad_config.dart';
+export '../ads/ad_config.dart' show AdPlacement;
 import '../../features/settings/presentation/settings_provider.dart';
 
 /// 배너 광고 슬롯.
@@ -9,16 +10,24 @@ import '../../features/settings/presentation/settings_provider.dart';
 /// 설정의 `adsEnabled`가 켜진 경우에만 노출하며, 꺼져 있으면 공간을
 /// 차지하지 않는다(개발자 메뉴의 '광고 노출' 토글로 제어).
 ///
-/// AdMob **적응형 배너**(화면 폭에 맞춘 높이)를 로드한다. 크기를 구하기 전/로드
-/// 실패 시에는 그 높이(모르면 표준 50)를 예약해 레이아웃 흔들림을 막는다
+/// AdMob **적응형 배너**(화면 폭 기준)를 요청한다. 적응형 크기는 '최대' 높이라
+/// 실제 광고가 더 낮을 수 있으므로, 로드 전/실패 시에는 표준 높이(50)만 예약하고
+/// 로드 후에는 실제 받은 광고 크기(getPlatformAdSize)에 영역을 맞춘다
 /// — dev-docs/ad-mediation-plan.md 부록.
 ///
 /// - 기본: 화면 하단 고정용. 하단 시스템 바 인셋만큼 띄운다.
 /// - [inline]: 목록 끝에 넣는 용도. 인셋 없이 위아래 여백만 둔다(버튼과 붙지 않게).
 class AdBannerSlot extends ConsumerStatefulWidget {
-  const AdBannerSlot({super.key, this.inline = false});
+  const AdBannerSlot(this.placement,
+      {super.key, this.inline = false, this.gap = 16});
+
+  /// 어느 화면의 배너인지(화면별 광고 단위).
+  final AdPlacement placement;
 
   final bool inline;
+
+  /// [inline]일 때 위아래 여백. 하단 메뉴 바로 위에 붙일 때는 0.
+  final double gap;
 
   /// 표준 배너 높이(320x50) — 적응형 크기를 구하기 전 예약 높이.
   static const double height = 50;
@@ -40,14 +49,19 @@ class _AdBannerSlotState extends ConsumerState<AdBannerSlot> {
     final adaptive = await AdSize.getLargeAnchoredAdaptiveBannerAdSize(width);
     if (!mounted) return;
     final size = adaptive ?? AdSize.banner;
-    setState(() => _size = size);
     final ad = BannerAd(
-      adUnitId: bannerAdUnitId,
+      adUnitId: bannerAdUnitId(widget.placement),
       size: size,
       request: const AdRequest(),
       listener: BannerAdListener(
-        onAdLoaded: (_) {
-          if (mounted) setState(() => _loaded = true);
+        onAdLoaded: (loaded) async {
+          // 요청 크기(최대치)가 아니라 실제 표시되는 광고 크기로 영역을 맞춘다.
+          final actual = await (loaded as BannerAd).getPlatformAdSize();
+          if (!mounted) return;
+          setState(() {
+            _size = actual ?? size;
+            _loaded = true;
+          });
         },
         onAdFailedToLoad: (ad, error) {
           ad.dispose();
@@ -91,7 +105,7 @@ class _AdBannerSlotState extends ConsumerState<AdBannerSlot> {
         color: widget.inline
             ? null
             : cs.surfaceContainerHighest.withValues(alpha: 0.4),
-        margin: widget.inline ? const EdgeInsets.symmetric(vertical: 16) : null,
+        margin: widget.inline ? EdgeInsets.symmetric(vertical: widget.gap) : null,
         padding: EdgeInsets.only(bottom: bottomInset),
         child: Container(
           height: slotHeight,
@@ -104,8 +118,8 @@ class _AdBannerSlotState extends ConsumerState<AdBannerSlot> {
           ),
           child: (_loaded && _ad != null)
               ? SizedBox(
-                  width: _ad!.size.width.toDouble(),
-                  height: _ad!.size.height.toDouble(),
+                  width: _size!.width.toDouble(),
+                  height: slotHeight,
                   child: AdWidget(ad: _ad!),
                 )
               : SizedBox(height: slotHeight),

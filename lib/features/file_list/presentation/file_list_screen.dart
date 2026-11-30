@@ -166,7 +166,7 @@ class _FileListScreenState extends ConsumerState<FileListScreen> {
         },
       ),
           ),
-          const AdBannerSlot(),
+          const AdBannerSlot(AdPlacement.memoList),
         ],
       ),
     );

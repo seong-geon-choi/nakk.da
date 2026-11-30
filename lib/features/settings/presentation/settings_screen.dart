@@ -86,6 +86,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
       appBar: AppBar(
         title: const Text('설정'),
       ),
+      // 하단 고정 배너(목록·통계와 동일). 하위 설정 화면에는 두지 않는다.
+      bottomNavigationBar: const AdBannerSlot(AdPlacement.settings),
       body: settingsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('오류: $e')),
@@ -481,8 +483,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             //   trailing: const Icon(Icons.chevron_right),
             //   onTap: () => _showSupportSheet(context),
             // ),
-            // 설정 목록 맨 아래 배너(스위치·버튼과 붙지 않게 위아래 여백).
-            const AdBannerSlot(inline: true),
             const SizedBox(height: 16),
           ],
           ),

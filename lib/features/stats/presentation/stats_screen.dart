@@ -111,7 +111,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
         },
       ),
           ),
-          const AdBannerSlot(),
+          const AdBannerSlot(AdPlacement.stats),
         ],
       ),
     );

@@ -12,7 +12,21 @@ bool get adsIsProd => _adsEnv == 'prod';
 
 /// 배너 광고 단위 ID.
 /// - test: Google 공식 테스트 배너 단위 ID(항상 테스트 광고 → 정지 위험 0)
-/// - prod: 실제 AdMob 배너 단위 ID
-String get bannerAdUnitId => adsIsProd
-    ? 'ca-app-pub-5653160308014888/4615860409'
+/// - prod: 화면별 실제 AdMob 배너 단위 ID(AdMob 보고서에서 화면별 성과 구분)
+String bannerAdUnitId(AdPlacement p) => adsIsProd
+    ? 'ca-app-pub-5653160308014888/${p.unitId}'
     : 'ca-app-pub-3940256099942544/6300978111';
+
+/// 배너가 놓이는 화면. 광고 단위 이름은 AdMob의 `nakkda-banner-*`.
+enum AdPlacement {
+  memoList('4615860409'), // nakkda-banner-memo-bottom (3.15까지는 모든 배너가 사용)
+  stats('5997081956'), // nakkda-banner-stats
+  map('8010156722'), // nakkda-banner-map
+  search('1726277412'), // nakkda-banner-search
+  dogam('1483121878'), // nakkda-banner-dogam
+  memoPast('7090284736'), // nakkda-banner-memo-past
+  settings('2736106756'); // nakkda-banner-settings
+
+  const AdPlacement(this.unitId);
+  final String unitId;
+}
