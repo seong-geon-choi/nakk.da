@@ -54,10 +54,12 @@ class LocationTrackingService : Service() {
         // 위치 없이 시간만으로 정지 판정했을 때, 저전력 전환 전 이동 요청을 유지하는 시간.
         // (지하철 환승 대기 후 열차가 움직여도 움직임 센서가 반응하지 않아 역을 놓치는 문제)
         private const val STILL_CONFIRM_MS = 10 * 60 * 1000L
-        // 체류 합치기: 체류가 끝나고 이 시간 안에, 이 거리 안에서 다시 체류하면 하나로 합친다
+        // 체류 합치기: 이 거리 안에서 다시 체류하면 하나로 합친다
         // (실내 GPS 흔들림으로 반경을 잠깐 벗어나 체류가 둘로 나뉘는 문제).
-        private const val STAY_MERGE_GAP_MS = 2 * 60 * 1000L
         private const val STAY_MERGE_DIST_M = 100f
+        // 체류가 끝난 뒤 그 자리를 벗어난 점이 저장되지 않은 채 이 시간 안에 같은 곳에서 다시
+        // 체류하면 하나로 합친다(사무실·집 안에서 잠깐 움직여 체류가 쪼개지는 문제).
+        private const val STAY_HOLD_MS = 30 * 60 * 1000L
 
         // ── 속도 적응형 저장(4단계) ────────────────────────────────
         // 정지·조업은 사용자 설정 거리, 그 이상은 속도 구간별 고정 거리로 저장해 고속
@@ -181,7 +183,9 @@ class LocationTrackingService : Service() {
     private val switchToLowPower = Runnable { if (isStill) requestStillLowPower() }
 
     /** 끝났지만 아직 기록하지 않은 체류 — 곧이어 근처에서 다시 체류하면 합친다. */
-    private class PendingStay(val loc: Location, val startMs: Long, val endMs: Long)
+    private class PendingStay(val loc: Location, val startMs: Long, val endMs: Long, val lastFixMs: Long) {
+        var checked = false // 체류 직후 첫 위치로 '끊긴 채 이동' 여부를 확인했는지
+    }
     private var pendingStay: PendingStay? = null
     private var stayLocation: Location? = null // 합쳐진 체류의 좌표(첫 체류 기준점)
     private val flushPendingStayRunnable = Runnable { flushPendingStay() }
@@ -189,6 +193,9 @@ class LocationTrackingService : Service() {
     private var anchorSinceMs = 0L                 // 기준점에 머물기 시작한 시각(elapsedRealtime)
     private var anchorSinceWallMs = 0L             // 같은 시각(wall clock) — 체류 시작 시각으로 기록
     private var stillStartWallMs = 0L              // 체류 시작 시각(wall clock, 체류지점 기록용)
+    // 기준점 반경 안에서 마지막으로 위치가 잡힌 시각(wall clock) — 체류의 실제 근거.
+    // 지하로 들어가 위치가 끊기면 이 시각 이후는 '머문 것'인지 '이동한 것'인지 알 수 없다.
+    private var anchorLastFixWallMs = 0L
     private var sensorManager: SensorManager? = null
     private var significantMotion: Sensor? = null
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
@@ -241,6 +248,7 @@ class LocationTrackingService : Service() {
             diag(location, "skip_coarse_gps")
             return
         }
+        checkPendingStay(location)
         // 체류 중 반경 안의 위치는 흔들림 — 경로에 저장하지 않는다(체류 아이콘이 그 장소를 나타냄).
         // 반경을 벗어나면 아래 정상 처리 후 evaluateStillness에서 체류를 끝낸다.
         if (isStill) {
@@ -249,6 +257,7 @@ class LocationTrackingService : Service() {
                 val d = anchor.distanceTo(location)
                 val radius = stillRadius(anchor, location)
                 if (d <= radius) {
+                    anchorLastFixWallMs = location.time
                     diag(location, "skip_still", radius, radius, d)
                     evaluateStillness(location)
                     return
@@ -395,6 +404,9 @@ class LocationTrackingService : Service() {
     private fun commit(l: Location) {
         savePoint(l.latitude, l.longitude, l.time)
         committedLocation = l
+        // 체류 자리를 벗어난 점이 저장됐으면 더 합칠 일이 없으니 보류 중인 체류를 기록한다.
+        val p = pendingStay
+        if (p != null && p.loc.distanceTo(l) > STAY_MERGE_DIST_M + maxOf(accOf(p.loc), accOf(l))) flushPendingStay()
     }
 
     /** 보류 중인 점을 확정 저장(정지 진입·기록 종료 시 — 마지막 위치를 잃지 않게). */
@@ -415,8 +427,10 @@ class LocationTrackingService : Service() {
         if (isStill) {
             // 저전력 폴링 중에도 반경을 벗어나면 이동 모드로 복귀
             val anchor = anchorLocation
-            if (anchor == null || anchor.distanceTo(location) > stillRadius(anchor, location)) exitStill()
-            else if (stillUnconfirmed) requestStillLowPower() // 제자리 확인 → 저전력
+            if (anchor == null || anchor.distanceTo(location) > stillRadius(anchor, location)) {
+                exitStill()
+                checkPendingStay(location)
+            } else if (stillUnconfirmed) requestStillLowPower() // 제자리 확인 → 저전력
             return
         }
         val anchor = anchorLocation
@@ -424,11 +438,13 @@ class LocationTrackingService : Service() {
             anchorLocation = location
             anchorSinceMs = location.elapsedRealtimeNanos / 1_000_000L
             anchorSinceWallMs = location.time
+            anchorLastFixWallMs = location.time
             mainHandler.removeCallbacks(stillCheck)
             mainHandler.postDelayed(stillCheck,
                 (STILL_ENTER_MS - (SystemClock.elapsedRealtime() - anchorSinceMs)).coerceAtLeast(0L))
             return
         }
+        anchorLastFixWallMs = location.time
         if (location.elapsedRealtimeNanos / 1_000_000L - anchorSinceMs >= STILL_ENTER_MS) enterStill(confirmed = true)
     }
 
@@ -452,7 +468,9 @@ class LocationTrackingService : Service() {
         val p = pendingStay
         val a = anchorLocation
         // 거리 기준에 두 위치 중 큰 오차를 더한다 — 체류 직후 거친 위치가 기준점이 되어 옆에 따로 생기지 않게.
-        if (p != null && a != null && stillStartWallMs - p.endMs <= STAY_MERGE_GAP_MS &&
+        // 보류 중인 체류는 그 뒤로 멀리 이동한 점이 저장되면 바로 기록되므로(commit),
+        // 아직 남아 있다면 그 사이 자리를 벗어나지 않은 것 — 간격이 길어도 합친다(STAY_HOLD_MS 이내).
+        if (p != null && a != null &&
             p.loc.distanceTo(a) <= STAY_MERGE_DIST_M + maxOf(accOf(p.loc), accOf(a))
         ) {
             mainHandler.removeCallbacks(flushPendingStayRunnable)
@@ -512,10 +530,32 @@ class LocationTrackingService : Service() {
         val anchor = anchorLocation ?: return
         if (stillStartWallMs <= 0L) return
         flushPendingStay()
-        pendingStay = PendingStay(stayLocation ?: anchor, stillStartWallMs, System.currentTimeMillis())
+        pendingStay = PendingStay(stayLocation ?: anchor, stillStartWallMs, System.currentTimeMillis(),
+            maxOf(anchorLastFixWallMs, stillStartWallMs))
         stayLocation = null
         stillStartWallMs = 0L
-        mainHandler.postDelayed(flushPendingStayRunnable, STAY_MERGE_GAP_MS + STILL_ENTER_MS + 30_000L)
+        mainHandler.postDelayed(flushPendingStayRunnable, STAY_HOLD_MS)
+    }
+
+    /**
+     * 체류 직후 첫 위치로 '위치가 끊긴 채 이동한 것'인지 확인한다(지하철·지하 통로).
+     * 체류 시작부터 이 위치까지의 평균 속도가 걷기보다 빠르면, 마지막으로 그 자리에서 위치가
+     * 잡힌 시각까지만 체류로 인정하고, 그게 정지 판정 시간(3분)보다 짧으면 체류를 버린다.
+     */
+    private fun checkPendingStay(l: Location) {
+        val p = pendingStay ?: return
+        if (p.checked) return
+        p.checked = true
+        val sec = (l.time - p.startMs) / 1000f
+        if (sec <= 0f || p.loc.distanceTo(l) / sec < SPEED_FISHING_MAX_MPS) return
+        if (p.lastFixMs - p.startMs < STILL_ENTER_MS) {
+            mainHandler.removeCallbacks(flushPendingStayRunnable)
+            pendingStay = null
+            diag(l, "drop_stay_moving")
+        } else {
+            pendingStay = PendingStay(p.loc, p.startMs, p.lastFixMs, p.lastFixMs).also { it.checked = true }
+            diag(l, "trim_stay_moving")
+        }
     }
 
     private fun flushPendingStay() {
