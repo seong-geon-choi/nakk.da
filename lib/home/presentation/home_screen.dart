@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/router/app_router.dart';
 import '../../core/widgets/action_button.dart';
+import '../../core/widgets/ad_banner_slot.dart';
 import '../../core/services/accessibility_service.dart';
 import '../../core/services/tracking_service.dart';
 import '../../core/services/catch_log_service.dart';
@@ -1898,6 +1899,10 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
               ],
             ),
           ),
+          // 지난 날짜(돌아보기)에만 배너. 오늘(낚시 중) 화면엔 두지 않는다.
+          // 목록 끝이 아니라 여기(본문 아래)에 두는 이유: 목록 끝은 떠 있는
+          // 버튼(현장 정보·경로 기록·카운터)에 가려질 수 있어 광고 정책 위반 소지.
+          if (!_isToday) const AdBannerSlot(inline: true),
         ],
       ),
       bottomNavigationBar: _ActionBar(

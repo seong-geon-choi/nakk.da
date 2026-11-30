@@ -6,6 +6,7 @@ import '../domain/models/search_hit.dart';
 import '../../settings/presentation/settings_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/widgets/empty_state_view.dart';
+import '../../../core/widgets/ad_banner_slot.dart';
 import '../../../core/widgets/media_gallery_screen.dart';
 import '../../../core/widgets/memo_entry_card.dart';
 import '../../../core/utils/date_formatter.dart';
@@ -102,6 +103,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             ),
         ],
       ),
+      bottomNavigationBar: const AdBannerSlot(),
       body: hitsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => EmptyStateView(

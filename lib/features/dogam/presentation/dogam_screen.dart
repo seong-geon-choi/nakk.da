@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/widgets/empty_state_view.dart';
+import '../../../core/widgets/ad_banner_slot.dart';
 import '../../../core/widgets/saf_image.dart';
 import '../../search/presentation/search_provider.dart';
 import '../../settings/presentation/settings_provider.dart';
@@ -24,6 +25,7 @@ class DogamScreen extends ConsumerWidget {
     final async = ref.watch(dogamProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('어류 도감')),
+      bottomNavigationBar: const AdBannerSlot(),
       body: async.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => EmptyStateView(

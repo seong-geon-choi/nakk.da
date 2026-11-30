@@ -20,6 +20,7 @@ import '../../../core/services/tracking_service.dart';
 import '../../../core/services/bt_remote_service.dart';
 import '../../../core/services/catch_log_service.dart';
 import '../../../core/services/video_tools.dart';
+import '../../../core/widgets/ad_banner_slot.dart';
 import '../../permission/presentation/permission_center.dart';
 import '../../permission/presentation/permission_items.dart';
 
@@ -480,6 +481,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             //   trailing: const Icon(Icons.chevron_right),
             //   onTap: () => _showSupportSheet(context),
             // ),
+            // 설정 목록 맨 아래 배너(스위치·버튼과 붙지 않게 위아래 여백).
+            const AdBannerSlot(inline: true),
             const SizedBox(height: 16),
           ],
           ),
