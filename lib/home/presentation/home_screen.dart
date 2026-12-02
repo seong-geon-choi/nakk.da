@@ -40,6 +40,7 @@ import '../../core/services/saf_service.dart';
 import '../../core/services/memo_share_service.dart';
 import '../../core/services/app_update_service.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/share_pick_sheet.dart';
 // import '../../core/widgets/check_mark.dart'; // '좌표 찍기' 비활성화로 미사용
 import 'dart:io';
 import 'package:geolocator/geolocator.dart';
@@ -73,20 +74,41 @@ Future<void> _shareDayMemo(
     showAppToast(context, '공유할 메모가 없습니다');
     return;
   }
+  // 보낼 사진·영상과 글·현장정보 카드 포함 여부를 고른다(기본 전체).
+  final media = <MediaGalleryItem>[
+    for (final b in blocks)
+      if (b is MemoEntry && b.photoPath != null)
+        MediaGalleryItem(path: b.photoPath!, isVideo: false)
+      else if (b is MemoEntry && b.videoPath != null)
+        MediaGalleryItem(path: b.videoPath!, isVideo: true),
+  ];
+  final pick = await SharePickSheet.show(
+    context,
+    items: media,
+    savePath: savePath,
+    hasEnvCards: blocks.any((b) => b is LocationStatus),
+  );
+  if (pick == null || !context.mounted) return;
   // 공유 시트가 뜨는 즉시(카페 앱으로 넘어가기 직전) 안내가 보이도록 share 호출 전에 표시.
   // 공유 시트로 배경이 어두워지므로 강조형으로 띄운다.
-  showAppToast(
-    context,
-    '본문은 클립보드에 복사됨 · 사진 위치를 조정해 주세요',
-    duration: const Duration(seconds: 3),
-    emphasized: true,
-  );
+  if (pick.withText) {
+    showAppToast(
+      context,
+      '본문은 클립보드에 복사됨 · 사진 위치를 조정해 주세요',
+      duration: const Duration(seconds: 3),
+      emphasized: true,
+    );
+  }
   // 현장정보 블록을 카드 이미지로 캡처해 함께 첨부
-  final envCards = await _captureEnvCards(context, blocks);
+  final envCards = pick.withEnvCards
+      ? await _captureEnvCards(context, blocks)
+      : const <XFile>[];
   await MemoShareService().shareDay(
     blocks: blocks,
     displayName: displayName,
     savePath: savePath,
+    media: pick.media,
+    includeText: pick.withText,
     extraImages: envCards,
   );
 }

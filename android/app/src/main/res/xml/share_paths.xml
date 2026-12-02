@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 공유할 파일 경로: 위치정보를 지운 임시 사진(캐시), 갤러리 영상(DCIM). -->
+<paths>
+    <cache-path name="cache" path="." />
+    <external-path name="external" path="." />
+</paths>

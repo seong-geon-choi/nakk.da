@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
+import '../services/memo_share_service.dart';
+import 'app_toast.dart';
 import 'saf_image.dart';
 import 'video_player_widget.dart';
 import 'video_trim_screen.dart';
@@ -48,6 +50,18 @@ class _MediaGalleryScreenState extends State<MediaGalleryScreen> {
     super.dispose();
   }
 
+  /// 보고 있는 사진·영상을 공유 창으로 보낸다(카카오톡·밴드·카페·메일 등 선택).
+  /// 사진은 위치정보(EXIF)를 지운 사본을 보낸다 — 메모 공유와 같은 보호.
+  Future<void> _share() async {
+    try {
+      final ok = await MemoShareService()
+          .shareMedia(widget.items[_index], widget.savePath);
+      if (!ok && mounted) showAppToast(context, '파일을 찾을 수 없습니다');
+    } catch (_) {
+      if (mounted) showAppToast(context, '보내지 못했습니다');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -62,6 +76,11 @@ class _MediaGalleryScreenState extends State<MediaGalleryScreen> {
         ),
         centerTitle: true,
         actions: [
+          IconButton(
+            tooltip: '공유',
+            icon: const Icon(Icons.ios_share),
+            onPressed: _share,
+          ),
           if (widget.items[_index].isVideo)
             IconButton(
               tooltip: '자르기',

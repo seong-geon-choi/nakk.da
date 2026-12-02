@@ -99,6 +99,17 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mediaChannelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                // 사진·영상 공유 — 시스템 공유 창에서 카카오톡·밴드·메일 등을 고른다.
+                "shareFiles" -> {
+                    val paths = call.argument<List<String>>("paths") ?: emptyList()
+                    val mimes = call.argument<List<String>>("mimes") ?: emptyList()
+                    try {
+                        shareFiles(paths, mimes, call.argument<String>("text"), call.argument<String>("subject"))
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("SHARE_FAILED", e.message, null)
+                    }
+                }
                 "saveToGallery" -> {
                     val sourcePath = call.argument<String>("path")
                     val relativePath = call.argument<String>("relativePath") ?: "DCIM/nakkda"
@@ -995,6 +1006,32 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /**
+     * 파일(경로 또는 content:// 주소)을 시스템 공유 창으로 보낸다(카카오톡·밴드·메일 등 선택).
+     * content:// 영상은 복사 없이 그대로 넘긴다.
+     */
+    private fun shareFiles(paths: List<String>, mimes: List<String>, text: String?, subject: String?) {
+        val uris = ArrayList<Uri>(paths.map { p ->
+            if (p.startsWith("content://")) Uri.parse(p)
+            else androidx.core.content.FileProvider.getUriForFile(this, "$packageName.fileprovider", File(p))
+        })
+        val send = when {
+            uris.isEmpty() -> Intent(Intent.ACTION_SEND).setType("text/plain")
+            uris.size == 1 -> Intent(Intent.ACTION_SEND).setType(mimes.firstOrNull() ?: "*/*")
+                .putExtra(Intent.EXTRA_STREAM, uris[0])
+            else -> Intent(Intent.ACTION_SEND_MULTIPLE).setType(
+                when {
+                    mimes.all { it.startsWith("image/") } -> "image/*"
+                    mimes.all { it.startsWith("video/") } -> "video/*"
+                    else -> "*/*"
+                }).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        }
+        if (text != null) send.putExtra(Intent.EXTRA_TEXT, text)
+        if (subject != null) send.putExtra(Intent.EXTRA_SUBJECT, subject)
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(send, "공유"))
     }
 
     /**

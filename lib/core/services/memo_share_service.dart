@@ -1,13 +1,14 @@
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:lunar/lunar.dart';
 import '../../features/memo/domain/models/memo_entry.dart';
 import '../../features/location/domain/models/location_status.dart';
 import '../../features/weather/data/weather_service.dart';
 import '../../features/tide/data/astro_calc.dart';
+import '../widgets/media_gallery_screen.dart' show MediaGalleryItem;
+import '../widgets/video_player_widget.dart' show resolveVideoPath;
 import 'saf_service.dart';
 
 /// 하루치 메모(blocks)를 본문 텍스트 + 사진 파일로 안드로이드 시스템 공유 시트에 내보낸다.
@@ -18,24 +19,61 @@ class MemoShareService {
   static bool _isAbsolute(String path) =>
       path.startsWith('/') || RegExp(r'^[A-Za-z]:[/\\]').hasMatch(path);
 
+  static const _media = MethodChannel('com.sgchoisg.nakkda/media');
+
+  /// 하루 메모를 공유 창으로 보낸다.
+  /// [media]: 보낼 사진·영상(메모에서 고른 것). [includeText]: 메모 글을 함께 보낼지.
+  /// [extraImages]: 현장정보 카드 이미지 — 사진 앞에 붙인다.
   Future<void> shareDay({
     required List<dynamic> blocks,
     required String displayName,
     required String savePath,
+    required List<MediaGalleryItem> media,
+    bool includeText = true,
     List<XFile> extraImages = const [],
   }) async {
-    final text = _buildText(blocks, displayName);
+    final text = includeText ? _buildText(blocks, displayName) : null;
     // 일부 앱(블로그 등)은 다중 사진 공유 시 본문(EXTRA_TEXT)을 무시한다.
     // 그 경우에도 사용자가 붙여넣을 수 있도록 본문을 클립보드에 복사해 둔다.
-    await Clipboard.setData(ClipboardData(text: text));
-    final photos = await _resolvePhotos(blocks, savePath);
-    // 현장정보 카드 이미지를 사진 앞에 붙여 함께 공유
-    final files = [...extraImages, ...photos];
-    if (files.isEmpty) {
-      await Share.share(text, subject: displayName);
-    } else {
-      await Share.shareXFiles(files, text: text, subject: displayName);
+    if (text != null) await Clipboard.setData(ClipboardData(text: text));
+    final paths = <String>[];
+    final mimes = <String>[];
+    for (final f in extraImages) {
+      paths.add(f.path);
+      mimes.add('image/png');
     }
+    var idx = 0;
+    for (final m in media) {
+      if (m.isVideo) {
+        // 영상은 갤러리 원본을 그대로(복사 없이) 넘긴다.
+        paths.add(resolveVideoPath(m.path, savePath));
+        mimes.add('video/mp4');
+      } else {
+        final f = await photoFileForShare(m.path, savePath, tag: '${idx++}');
+        if (f == null) continue;
+        paths.add(f.path);
+        mimes.add('image/jpeg');
+      }
+    }
+    await _media.invokeMethod('shareFiles', {
+      'paths': paths,
+      'mimes': mimes,
+      'text': text,
+      'subject': displayName,
+    });
+  }
+
+  /// 사진·영상 한 개를 공유 창으로 보낸다(사진은 위치정보를 지운 사본). 파일이 없으면 false.
+  Future<bool> shareMedia(MediaGalleryItem item, String savePath) async {
+    final String? path = item.isVideo
+        ? resolveVideoPath(item.path, savePath)
+        : (await photoFileForShare(item.path, savePath))?.path;
+    if (path == null) return false;
+    await _media.invokeMethod('shareFiles', {
+      'paths': [path],
+      'mimes': [item.isVideo ? 'video/mp4' : 'image/jpeg'],
+    });
+    return true;
   }
 
   // ── 본문 평문 구성 ─────────────────────────────────────────
@@ -175,40 +213,32 @@ class MemoShareService {
       : '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
 
   // ── 사진 파일 해석 (공유 첨부용) ───────────────────────────
-  // 공유 시 사진의 EXIF(GPS·촬영시각·기기 등)를 제거해 임시 파일로 첨부한다.
-  Future<List<XFile>> _resolvePhotos(
-      List<dynamic> blocks, String savePath) async {
-    final result = <XFile>[];
-    Directory? tmp;
-    var idx = 0;
-    for (final b in blocks) {
-      if (b is! MemoEntry || b.photoPath == null) continue;
-      final p = b.photoPath!;
-      var eff = p;
-      if (_isAbsolute(p) && !File(p).existsSync()) {
-        eff = 'photos/${p.split('/').last}';
-      }
-
-      // 원본 바이트 확보
-      Uint8List? bytes;
-      if (_isAbsolute(eff)) {
-        final f = File(eff);
-        if (f.existsSync()) bytes = await f.readAsBytes();
-      } else if (SafService.isSafUri(savePath)) {
-        bytes = await _saf.readSafImage(savePath, eff);
-      } else {
-        final f = File('$savePath/$eff');
-        if (f.existsSync()) bytes = await f.readAsBytes();
-      }
-      if (bytes == null) continue;
-
-      final stripped = await _stripExif(bytes);
-      tmp ??= await getTemporaryDirectory();
-      final file = File('${tmp.path}/share_${idx++}_${eff.split('/').last}');
-      await file.writeAsBytes(stripped);
-      result.add(XFile(file.path, mimeType: 'image/jpeg'));
+  /// 공유용 사진 파일 — 메타정보(EXIF: GPS·촬영시각·기기)를 지운 임시 사본. 없으면 null.
+  Future<File?> photoFileForShare(String photoPath, String savePath,
+      {String tag = '0'}) async {
+    var eff = photoPath;
+    if (_isAbsolute(photoPath) && !File(photoPath).existsSync()) {
+      eff = 'photos/${photoPath.split('/').last}';
     }
-    return result;
+
+    // 원본 바이트 확보
+    Uint8List? bytes;
+    if (_isAbsolute(eff)) {
+      final f = File(eff);
+      if (f.existsSync()) bytes = await f.readAsBytes();
+    } else if (SafService.isSafUri(savePath)) {
+      bytes = await _saf.readSafImage(savePath, eff);
+    } else {
+      final f = File('$savePath/$eff');
+      if (f.existsSync()) bytes = await f.readAsBytes();
+    }
+    if (bytes == null) return null;
+
+    final stripped = await _stripExif(bytes);
+    final tmp = await getTemporaryDirectory();
+    final file = File('${tmp.path}/share_${tag}_${eff.split('/').last}');
+    await file.writeAsBytes(stripped);
+    return file;
   }
 
   /// 사진 메타정보(EXIF) 제거 — 재인코딩(해상도는 유지). 실패 시 원본 반환.
