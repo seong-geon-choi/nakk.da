@@ -650,7 +650,7 @@ class AppSettings {
     this.watermarkTemplateIndex = 0,
     this.showTrackingButton = true,
     this.locationTrackingEnabled = false,
-    this.trackingIntervalMeters = 50,
+    this.trackingIntervalMeters = 20,
     this.quickLaunchMode = QuickLaunchMode.shake,
     this.shakeAction = ShakeAction.counter,
     this.shakeThresholdG = 3.5,

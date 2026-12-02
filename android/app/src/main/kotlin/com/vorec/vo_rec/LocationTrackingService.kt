@@ -32,6 +32,7 @@ class LocationTrackingService : Service() {
         const val PREFS_PENDING_KEY = "pending_points"
         const val PREFS_STAY_KEY = "pending_stays"
         const val PREFS_ACTIVE_KEY = "tracking_active"
+        private const val PREFS_INTERVAL_KEY = "tracking_interval_m" // 마지막 사용자 설정 기록 간격
         const val PREFS_QUICK_LAUNCH_MODE_KEY = "quick_launch_mode"
         const val PREFS_SHAKE_THRESHOLD_KEY = "shake_threshold_g"
         const val PREFS_SHAKE_ACTION_KEY = "shake_action"
@@ -54,6 +55,8 @@ class LocationTrackingService : Service() {
         // 위치 없이 시간만으로 정지 판정했을 때, 저전력 전환 전 이동 요청을 유지하는 시간.
         // (지하철 환승 대기 후 열차가 움직여도 움직임 센서가 반응하지 않아 역을 놓치는 문제)
         private const val STILL_CONFIRM_MS = 10 * 60 * 1000L
+        // 걷다가 위치가 끊겨 정지로 판정했을 때 네트워크 위치 확인 간격(지하철 역 사이 약 1~2분).
+        private const val STILL_PROBE_INTERVAL_MS = 30_000L
         // 체류 합치기: 이 거리 안에서 다시 체류하면 하나로 합친다
         // (실내 GPS 흔들림으로 반경을 잠깐 벗어나 체류가 둘로 나뉘는 문제).
         private const val STAY_MERGE_DIST_M = 100f
@@ -101,6 +104,9 @@ class LocationTrackingService : Service() {
         // 되돌아오는 점(A→B→A) 제거: 새 점이 직전 확정점 근처로 돌아오면 그 사이 점(B)을 버린다.
         private const val BOUNCE_WINDOW_MS = 2 * 60 * 1000L // B~새 점 사이가 이 시간 안일 때만
         private const val BOUNCE_RATIO = 0.5f              // A~새 점 거리 < B까지 거리 × 이 비율
+        private const val RUN_MAX = 3                      // 확정을 미루는 연속 거친 점 최대 개수
+        private const val SPIKE_MIN_LEG_M = 30f            // 뾰족한 튄 점: 양쪽 구간이 이보다 길 때만
+        private const val SPIKE_ANGLE_DEG = 30f            // h에서 본 p·c 방향 차이가 이 이하면 되돌아온 것
         // 거친 위치 무시: 최근 이 시간 안에 GPS(속도값 있는 정확한 위치)를 받았으면 거친 위치는 버린다.
         // (주행 중 섞여 오는 기지국·와이파이 위치가 경로를 지그재그로 만드는 문제. 지하철 위치는 속도값이 없음)
         private const val GNSS_GOOD_ACCURACY_M = 25f
@@ -155,13 +161,24 @@ class LocationTrackingService : Service() {
             // 플러시된 위치 콜백(메인 루퍼)이 처리된 뒤에 done.
             task.addOnCompleteListener { svc.mainHandler.post(done) }
         }
+
+        /** 저장 보류 중인 최신 점("위도,경도,시각") — 튄 점 판정 전이라 저장하지 않고 지도 표시에만 쓴다.
+         *  메인 스레드에서 호출(보류 점도 메인 루퍼에서만 바뀐다). 없으면 null. */
+        fun heldPoint(): String? {
+            val svc = instance ?: return null
+            val h = svc.heldLocation ?: return null
+            return "${h.latitude},${h.longitude},${svc.timeFmt.format(java.util.Date(h.time))}"
+        }
     }
 
     private var fusedClient: FusedLocationProviderClient? = null
-    private var minDistanceMeters: Float = 50f   // 정지·조업 기준 거리(사용자 설정, 기본 50m)
+    private var minDistanceMeters: Float = 20f   // 정지·조업 기준 거리(사용자 설정, 기본 20m)
     private var lastSavedLocation: Location? = null  // 마지막으로 받아들인 점(보류 중인 점 포함)
     // 되돌아오는 점 제거: 받아들인 점은 다음 점을 볼 때까지 저장을 보류(held)했다가 확정한다.
     private var heldLocation: Location? = null       // 저장 보류 중인 최신 점
+    // 보류점보다 앞선, 아직 확정하지 않은 거친 점들(거친 점이 연달아 올 때 최대 RUN_MAX개).
+    // 곧이어 정확한 위치가 직전 확정점 근처로 돌아오면 한꺼번에 튄 점으로 버린다(A→B→C→A).
+    private val heldRun = ArrayList<Location>()
     private var committedLocation: Location? = null  // 마지막으로 저장(확정)된 점
 
     // 속도 적응형 저장: 직전 픽스(속도 폴백용) + 평활 속도 + 현재 속도 구간(히스테리시스).
@@ -180,6 +197,9 @@ class LocationTrackingService : Service() {
     private var isStill = false
     private var lastGnssMs = 0L // 마지막 GPS(속도값 있는 정확한 위치) 수신 시각(elapsedRealtime)
     private var stillUnconfirmed = false // 시간만으로 정지 판정 — 아직 이동 요청 유지 중
+    // 걷다가 위치가 끊겨 정지 판정 — 네트워크 위치 확인 중. 승강장에서 기다리는 동안 제자리 위치가 와도
+    // 저전력으로 바꾸지 않는다(곧 열차가 출발하면 역을 놓침). STILL_CONFIRM_MS 뒤 저전력.
+    private var stillProbing = false
     private val switchToLowPower = Runnable { if (isStill) requestStillLowPower() }
 
     /** 끝났지만 아직 기록하지 않은 체류 — 곧이어 근처에서 다시 체류하면 합친다. */
@@ -340,7 +360,9 @@ class LocationTrackingService : Service() {
     /** 거친 위치의 흔들림 거리 — 두 오차 중 큰 쪽. 역 사이 이동(약 1km)이 흔들림으로 버려지지 않게. */
     private fun coarseNoiseMeters(a: Location?, b: Location): Float {
         fun acc(l: Location?) = if (l != null && l.hasAccuracy()) l.accuracy else 0f
-        return minOf(maxOf(acc(a), acc(b)), NOISE_CAP_M)
+        // 두 오차의 합 — 두 거친 위치가 각자 오차만큼 반대로 치우치면 이만큼 떨어져 보일 수 있다
+        // (지하철 역에서 거친 위치끼리 140m쯤 뒤로 갔다 오는 지그재그).
+        return minOf(acc(a) + acc(b), NOISE_CAP_M)
     }
 
     /** 두 위치의 오차를 감안한 흔들림 거리(m) — 이보다 덜 움직였으면 실제 이동으로 보지 않는다. */
@@ -354,10 +376,38 @@ class LocationTrackingService : Service() {
      * 위치(직전 확정점) 근처로 금방 되돌아오면 보류점을 튄 점(A→B→A의 B)으로 보고 버린다.
      */
     private fun acceptPoint(c: Location, threshold: Float) {
+        val h0 = heldLocation
+        val p0 = committedLocation
+        // 거친 점이 여러 개 연달아 튀었다가 정확한 위치가 직전 확정점 근처로 돌아온 경우 — 모두 버린다.
+        if (h0 != null && p0 != null && heldRun.isNotEmpty() && !isCoarse(c) && isRunBounce(p0, heldRun + h0, c)) {
+            for (l in heldRun) diag(l, "drop_bounce_run")
+            diag(h0, "drop_bounce_run")
+            heldRun.clear()
+            heldLocation = null
+            lastSavedLocation = p0
+            if (anchorLocation === h0) anchorLocation = c
+            val moved = p0.distanceTo(c)
+            if (moved < threshold || moved < noiseMeters(p0, c)) return
+            heldLocation = c
+            lastSavedLocation = c
+            lastSavedBearing = lastTravelBearing ?: lastSavedBearing
+            return
+        }
+        // 거친 점이 이어지는 중이면 보류점을 바로 확정하지 않고 묶어 둔다(위 판정을 위해).
+        if (h0 != null && isCoarse(h0) && isCoarse(c) && heldRun.size < RUN_MAX - 1 &&
+            c.time - (heldRun.firstOrNull() ?: h0).time <= BOUNCE_WINDOW_MS
+        ) {
+            heldRun.add(h0)
+            heldLocation = c
+            lastSavedLocation = c
+            lastSavedBearing = lastTravelBearing ?: lastSavedBearing
+            return
+        }
+        commitRun()
         val h = heldLocation
         val p = committedLocation
         val superseded = h != null && isSuperseded(h, c)
-        if (h != null && p != null && (superseded || isBounce(p, h, c) || isJump(p, h, c))) {
+        if (h != null && p != null && (superseded || isBounce(p, h, c) || isJump(p, h, c) || isSpike(p, h, c))) {
             diag(h, if (superseded) "drop_coarse" else "drop_bounce")
             heldLocation = null
             lastSavedLocation = p
@@ -381,6 +431,28 @@ class LocationTrackingService : Service() {
         isCoarse(h) && !isCoarse(c) && c.time - h.time <= BOUNCE_WINDOW_MS &&
             h.distanceTo(c) <= h.accuracy
 
+    /** p(확정)→h(보류)→c(정확)에서 c가 h에서 p 쪽으로 거의 그대로 되돌아온 위치면(뾰족한 꺾임)
+     *  h는 넘어간 튄 점 — 오래 머문 뒤 첫 GPS가 100m쯤 엉뚱한 쪽으로 찍히는 경우. */
+    private fun isSpike(p: Location, h: Location, c: Location): Boolean {
+        if (isCoarse(c) || c.time - h.time > BOUNCE_WINDOW_MS) return false
+        val ph = p.distanceTo(h)
+        val hc = h.distanceTo(c)
+        if (ph < SPIKE_MIN_LEG_M || hc < SPIKE_MIN_LEG_M || p.distanceTo(c) >= ph) return false
+        return bearingDiff(h.bearingTo(p), h.bearingTo(c)) <= SPIKE_ANGLE_DEG
+    }
+
+    /** p(확정)→거친 점 여러 개→c(정확)에서 c가 p 근처로 돌아왔으면 그 거친 점들은 튄 점. */
+    private fun isRunBounce(p: Location, run: List<Location>, c: Location): Boolean {
+        if (c.time - run.first().time > BOUNCE_WINDOW_MS) return false
+        return p.distanceTo(c) < BOUNCE_RATIO * run.minOf { p.distanceTo(it) }
+    }
+
+    /** 묶어 둔 거친 점들을 확정(튄 점이 아니라고 판단됐을 때). */
+    private fun commitRun() {
+        for (l in heldRun) commit(l)
+        heldRun.clear()
+    }
+
     /** p(확정)→h(보류)→c(새 점)에서 c가 h 직후 p 근처로 돌아왔으면 h는 튄 점. */
     private fun isBounce(p: Location, h: Location, c: Location): Boolean {
         if (c.time - h.time > BOUNCE_WINDOW_MS) return false
@@ -391,6 +463,9 @@ class LocationTrackingService : Service() {
     /** p(확정)→h(보류)→c(새 점)에서 h→c는 불가능한(또는 p→c보다 훨씬 빠른) 속도인데
      *  h를 건너뛴 p→c는 가능한 속도면 h는 튄 점. */
     private fun isJump(p: Location, h: Location, c: Location): Boolean {
+        // 새 점 c가 거친 위치면 속도 판정을 하지 않는다 — 지하철 위치는 시각이 몰려 와서
+        // (역 두 곳이 11초 간격 등) 계산 속도가 터무니없이 커지고, 정확한 h를 잘못 버리기도 한다.
+        if (isCoarse(c)) return false
         val dtH = (c.time - h.time) / 1000f
         val dtP = (c.time - p.time) / 1000f
         if (dtH <= 0f || dtP <= 0f) return false
@@ -411,6 +486,7 @@ class LocationTrackingService : Service() {
 
     /** 보류 중인 점을 확정 저장(정지 진입·기록 종료 시 — 마지막 위치를 잃지 않게). */
     private fun flushHeld() {
+        commitRun()
         val h = heldLocation ?: return
         heldLocation = null
         commit(h)
@@ -430,11 +506,15 @@ class LocationTrackingService : Service() {
             if (anchor == null || anchor.distanceTo(location) > stillRadius(anchor, location)) {
                 exitStill()
                 checkPendingStay(location)
-            } else if (stillUnconfirmed) requestStillLowPower() // 제자리 확인 → 저전력
+            } else if (stillUnconfirmed && !stillProbing) requestStillLowPower() // 제자리 확인 → 저전력
             return
         }
         val anchor = anchorLocation
-        if (anchor == null || anchor.distanceTo(location) > stillRadius(anchor, location)) {
+        // 기준점이 거친 위치(지하철 역 등, 오차 100m+)인데 정확한 위치가 오면 기준점을 옮긴다 —
+        // 거친 기준점의 넓은 반경 안에서 걸어 다닌 것을 '머문 것'으로 보지 않게.
+        if (anchor == null || (isCoarse(anchor) && !isCoarse(location)) ||
+            anchor.distanceTo(location) > stillRadius(anchor, location)
+        ) {
             anchorLocation = location
             anchorSinceMs = location.elapsedRealtimeNanos / 1_000_000L
             anchorSinceWallMs = location.time
@@ -487,8 +567,12 @@ class LocationTrackingService : Service() {
         // 방위 상태도 리셋 — 정지 후 복귀 첫 구간을 새 방위로 다시 추적.
         lastTravelBearing = null
         lastSavedBearing = null
-        if (confirmed || !wasRiding) requestStillLowPower()
+        if (confirmed) requestStillLowPower()
         else {
+            // 위치 없이 시간만으로 판정 — 지하(지하철)로 들어간 것일 수 있어 바로 3분 간격으로 늘리지 않는다.
+            // 탈것으로 오던 중이면 이동 요청을 그대로, 걷다가 멈췄으면 GPS 없는 네트워크 위치만 짧은 간격으로
+            // 확인한다(실내면 곧 제자리 위치가 와서 저전력으로 바뀌고, 지하철이면 역마다 위치를 받는다).
+            if (!wasRiding) { stillProbing = true; requestStillProbe() }
             stillUnconfirmed = true
             mainHandler.postDelayed(switchToLowPower, STILL_CONFIRM_MS)
         }
@@ -496,10 +580,22 @@ class LocationTrackingService : Service() {
         significantMotion?.let { sensorManager?.requestTriggerSensor(motionListener, it) }
     }
 
+    /** 정지 확인용: GPS 없이 네트워크 위치를 짧은 간격으로(STILL_PROBE_INTERVAL_MS). */
+    @SuppressLint("MissingPermission")
+    private fun requestStillProbe() {
+        val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, STILL_PROBE_INTERVAL_MS)
+            .setWaitForAccurateLocation(false)
+            .build()
+        try {
+            fusedClient?.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
+        } catch (_: SecurityException) {}
+    }
+
     /** 저전력·장주기 요청으로 교체. */
     @SuppressLint("MissingPermission")
     private fun requestStillLowPower() {
         stillUnconfirmed = false
+        stillProbing = false
         mainHandler.removeCallbacks(switchToLowPower)
         val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, STILL_INTERVAL_MS)
             .setMinUpdateDistanceMeters(STILL_RADIUS_M)
@@ -516,6 +612,7 @@ class LocationTrackingService : Service() {
         finalizeStay()
         isStill = false
         stillUnconfirmed = false
+        stillProbing = false
         mainHandler.removeCallbacks(switchToLowPower)
         significantMotion?.let { sensorManager?.cancelTriggerSensor(motionListener, it) }
         anchorLocation = null
@@ -662,8 +759,13 @@ class LocationTrackingService : Service() {
             stopping = false
             mainHandler.removeCallbacks(stopNow)
         }
-        val intervalMeters = (intent?.getIntExtra(EXTRA_INTERVAL, 100) ?: 100).toFloat()
-        minDistanceMeters = intervalMeters
+        // 시스템이 서비스를 다시 살리면(START_STICKY) intent가 비어 온다 — 기본값이 아니라
+        // 마지막으로 받은 사용자 설정 간격을 쓴다(밤사이 간격이 100m로 바뀌어 경로가 성겨지던 문제).
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val intervalMeters = if (intent?.hasExtra(EXTRA_INTERVAL) == true) {
+            intent.getIntExtra(EXTRA_INTERVAL, 20).also { prefs.edit().putInt(PREFS_INTERVAL_KEY, it).apply() }
+        } else prefs.getInt(PREFS_INTERVAL_KEY, 20)
+        minDistanceMeters = intervalMeters.toFloat()
 
         // 이미 기록 중이면(앱을 새로 열 때 다시 시작 명령이 옴) 체류·이동 상태를 유지하고 설정만 반영한다.
         // 초기화하면 진행 중인 체류가 기록되지 않고 사라진다.
@@ -678,6 +780,7 @@ class LocationTrackingService : Service() {
         fusedClient = LocationServices.getFusedLocationProviderClient(this)
         isStill = false
         stillUnconfirmed = false
+        stillProbing = false
         mainHandler.removeCallbacks(switchToLowPower)
         anchorLocation = null
         try {

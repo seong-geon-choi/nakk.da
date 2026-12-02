@@ -961,7 +961,7 @@ class _TrackingFabState extends ConsumerState<_TrackingFab>
     }
 
     final settings = ref.read(settingsProvider).valueOrNull;
-    final interval = settings?.trackingIntervalMeters ?? 50;
+    final interval = settings?.trackingIntervalMeters ?? 20;
     await TrackingService().startTracking(interval);
     await ref.read(settingsProvider.notifier).updateLocationTrackingEnabled(true);
     if (mounted) setState(() => _isActive = true);
