@@ -4,4 +4,10 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <application>
+        <!-- 디버그 전용: 워치 없이 워치 조과 명령 처리를 시험(DebugWatchOpsReceiver). -->
+        <receiver
+            android:name="com.sgchoisg.nakkda.DebugWatchOpsReceiver"
+            android:exported="true"/>
+    </application>
 </manifest>

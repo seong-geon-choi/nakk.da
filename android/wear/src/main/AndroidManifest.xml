@@ -32,6 +32,12 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- 폰에서 미디어 세션(카운터의 블루투스 버튼 연동)이 시작될 때, 지원하는 워치(Wear OS API 37+)는
+                 기본 음악 조작 화면 대신 이 화면(낚.다 카운터)을 띄운다. 미지원 워치에선 영향 없음. -->
+            <intent-filter>
+                <action android:name="com.google.wear.services.media.action.REMOTE_MEDIA_ACTIVITY"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
         </activity>
     </application>
 </manifest>

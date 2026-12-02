@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@array/android_wear_capabilities">
+    <!-- 폰 앱이 '낚.다 워치 앱 연결됨'을 알아보는 기능 이름(CapabilityClient).
+         연결돼 있으면 폰이 미디어 세션을 띄우지 않아 워치에 음악 조작 화면이 뜨지 않는다. -->
+    <string-array name="android_wear_capabilities" translatable="false">
+        <item>nakkda_watch_counter</item>
+    </string-array>
+</resources>

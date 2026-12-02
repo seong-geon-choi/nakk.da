@@ -1,11 +1,13 @@
 package com.sgchoisg.nakkda
 
+import android.app.ActivityManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -16,8 +18,9 @@ import com.google.android.gms.wearable.WearableListenerService
 /**
  * 워치로부터 Data Layer 메시지를 수신해 조과 카운트/효과음에 반영한다
  * (폰 UI가 떠 있지 않아도 Data Layer가 이 서비스를 깨운다).
- * - /nakkda/count/add,   payload=어종 인덱스 → 해당 어종 +1
- * - /nakkda/count/remove, payload=어종 인덱스 → 해당 어종 −1
+ * - /nakkda/count/add,   payload=어종 인덱스 → 해당 어종 +1   (구버전 워치)
+ * - /nakkda/count/remove, payload=어종 인덱스 → 해당 어종 −1   (구버전 워치)
+ * - /nakkda/count/ops, payload=명령 묶음 JSON  → 번호 붙은 +1/−1/초기화(신버전 워치, 재전송·중복 방지)
  * - /nakkda/count/stop                        → 재생 중인 추임새/TTS 중지
  * - /nakkda/count/request                      → 현재 어종·조과 상태를 워치로 즉시 push
  * - /nakkda/chart/request                      → 그래프(시간당 조과+조위) 데이터를 워치로 push
@@ -26,18 +29,19 @@ import com.google.android.gms.wearable.WearableListenerService
  * - /nakkda/screen/save, payload=이미지 바이트   → 워치 화면을 갤러리에 저장 + 오늘 메모에 첨부
  * - /nakkda/fishing/end, payload=카운터 캡처   → 오늘 메모에 카운터 화면 + 조과 요약(수 + 그래프 이미지) 기록
  *
- * 세션이 실행 중이면 포그라운드 서비스(알림/TTS/위치)에 명령을 전달한다. 세션이 없으면
- * 포그라운드 서비스를 백그라운드에서 시작할 수 없으므로(안드로이드 제한), 워치 카운트를
- * 오늘 MD 파일에 **직접 기록**하고 워치로 반영한다(숫자는 저장됨). 폰에서 이어 조작할 수
- * 있도록 탭하면 카운터를 여는 알림을 띄운다.
+ * 조과 명령은 폰에서 누른 것과 같은 결과가 되도록 카운터 세션(CatchLogService)이 처리하며,
+ * 세션이 꺼져 있으면 켠다. 안드로이드가 백그라운드 세션 시작을 막는 상황(앱 화면이 안 보임)이면
+ * 세션 없이 같은 방식으로 기록하고 같은 효과음을 낸 뒤,
+ * 탭하면 세션을 시작하는 알림을 띄운다.
  */
 class WearListenerService : WearableListenerService() {
 
     override fun onMessageReceived(event: MessageEvent) {
         when (event.path) {
-            PATH_COUNT_ADD -> forward(CatchLogService.ACTION_ADD, parseIndex(event.data))
-            PATH_COUNT_REMOVE -> forward(CatchLogService.ACTION_REMOVE, parseIndex(event.data))
-            PATH_STOP_SOUND -> forward(CatchLogService.ACTION_STOP_SOUND, -1)
+            PATH_COUNT_ADD -> handleWatchOps(listOf(legacyOp(CatchLogService.OP_ADD, parseIndex(event.data))))
+            PATH_COUNT_REMOVE -> handleWatchOps(listOf(legacyOp(CatchLogService.OP_REMOVE, parseIndex(event.data))))
+            PATH_COUNT_OPS -> handleWatchOps(CatchLogService.parseOps(String(event.data)))
+            PATH_STOP_SOUND -> stopWatchSound()
             PATH_STATE_REQUEST -> {
                 CatchLogService.pushStateToWatch(this)
                 // 워치 앱 진입 때 설정도 다시 보내, 폰 기본값 변경(앱 업데이트)이 워치에 반영되게.
@@ -76,7 +80,7 @@ class WearListenerService : WearableListenerService() {
                         .putExtra("delay", parts.getOrNull(1)?.toIntOrNull() ?: 0))
             }
             PATH_SETTINGS_COLOR -> WatchSettings.setColorFromWatch(this, event.data)
-            PATH_COUNT_RESET -> forward(CatchLogService.ACTION_CLEAR_ALL, -1)
+            PATH_COUNT_RESET -> handleWatchOps(listOf(legacyOp(CatchLogService.OP_RESET, -1)))
             PATH_SCREEN_SAVE -> saveWatchScreen(event.data)
             PATH_FISHING_END -> CatchSummary.write(this, CatchSummary.today(), event.data)
         }
@@ -119,70 +123,10 @@ class WearListenerService : WearableListenerService() {
     private fun parseIndex(data: ByteArray?): Int =
         data?.let { String(it).trim().toIntOrNull() } ?: 0
 
-    private fun forward(action: String, speciesIndex: Int) {
-        val active = CatchLogService.prefsOf(this)
-            .getBoolean(CatchLogService.PREFS_ACTIVE_KEY, false)
-        if (!active) {
-            // 세션 미실행: FGS를 백그라운드에서 시작할 수 없으므로 파일에 직접 기록만 한다.
-            // (STOP_SOUND는 재생 중인 소리가 없으니 무시.)
-            when (action) {
-                CatchLogService.ACTION_ADD, CatchLogService.ACTION_REMOVE ->
-                    recordWithoutSession(action, speciesIndex)
-                CatchLogService.ACTION_CLEAR_ALL -> {
-                    CatchLogService.clearAllCatchesFromFile(this)
-                    notifyCountsChanged()
-                }
-            }
-            return
-        }
-        // 활성 중엔 서비스가 포그라운드로 떠 있어 startForegroundService가 기존 인스턴스에
-        // onStartCommand로 명령을 전달한다.
-        val intent = Intent(this, CatchLogService::class.java).apply {
-            this.action = action
-            if (speciesIndex >= 0) {
-                putExtra(CatchLogService.EXTRA_SPECIES_INDEX, speciesIndex)
-            }
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent)
-            } else {
-                startService(intent)
-            }
-        } catch (_: Exception) {
-            // 세션이 막 종료되어 포그라운드 시작이 제한되는 드문 경우는 무시한다.
-        }
-    }
+    /** 구버전 워치의 단건 명령(번호·누른 시각 없음 → 중복 검사 없이 지금 시각으로). */
+    private fun legacyOp(op: String, index: Int) =
+        CatchOp(id = null, op = op, index = index, species = null, at = null)
 
-    /**
-     * 세션이 없을 때 워치 카운트를 오늘 MD 파일에 직접 기록하고 워치로 최신 수를 반영한다.
-     * 포그라운드 세션(알림/TTS/위치) 없이 '저장'만 수행 — 백그라운드 FGS 시작 제한을 피한다.
-     * 폰에서 이어서 조작할 수 있도록, 탭하면 카운터 화면을 여는 알림을 띄운다.
-     */
-    private fun recordWithoutSession(action: String, speciesIndex: Int) {
-        val species = CatchLogService.loadSpecies(this).getOrNull(speciesIndex) ?: return
-        when (action) {
-            CatchLogService.ACTION_ADD -> {
-                // 세션 있을 때(addCatch)와 동일하게 현재 좌표를 포함해 기록.
-                // (onMessageReceived는 백그라운드 스레드라 동기 조회 가능.)
-                val loc = CatchLogService.lastLocationBlocking(this)
-                CatchLogService.appendCatchToFile(this, species, loc?.first, loc?.second)
-            }
-            CatchLogService.ACTION_REMOVE ->
-                CatchLogService.removeLastCatchFromFile(this, species)
-        }
-        notifyCountsChanged()
-        postRecordedNotification()
-    }
-
-    /** 카운터·지도 화면이 떠 있으면 즉시 갱신 + 워치로 최신 수 반영. */
-    private fun notifyCountsChanged() {
-        try {
-            sendBroadcast(
-                Intent(CatchLogService.ACTION_COUNTS_CHANGED).setPackage(packageName))
-        } catch (_: Exception) {}
-        CatchLogService.pushStateToWatch(this)
-    }
 
     /**
      * 워치 화면 캡처를 갤러리(DCIM/nakkda)에 저장하고, 그 경로를 오늘 메모에 사진 항목으로 추가.
@@ -198,46 +142,13 @@ class WearListenerService : WearableListenerService() {
         val loc = CatchLogService.lastLocationBlocking(this)
         CatchLogService.appendPhotoToFile(this, path, loc?.first, loc?.second)
         // 지도 등 열린 화면이 오늘 파일을 다시 읽도록 갱신 신호.
-        notifyCountsChanged()
-    }
-
-    /** '워치에서 기록됨 — 탭하면 카운터 열기' 알림(일반 알림이라 백그라운드에서도 가능). */
-    private fun postRecordedNotification() {
-        val nm = getSystemService(NotificationManager::class.java) ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID, "워치 조과 기록", NotificationManager.IMPORTANCE_LOW
-                ).apply { setShowBadge(false); setSound(null, null) })
-        }
-        val species = CatchLogService.loadSpecies(this)
-        val counts = CatchLogService.loadCountsFromFile(this)
-        val summary = if (species.isEmpty()) {
-            "탭하여 카운터 열기"
-        } else {
-            species.joinToString(" · ") { "$it ${counts[it] ?: 0}" }
-        }
-        val openPi = PendingIntent.getActivity(
-            this, 301,
-            Intent(this, CatchCounterActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notif = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("워치에서 조과 기록됨")
-            .setContentText(summary)
-            .setSmallIcon(android.R.drawable.ic_menu_edit)
-            .setContentIntent(openPi)
-            .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .build()
-        try { nm.notify(NOTIF_ID, notif) } catch (_: Exception) {}
+        notifyCatchCountsChanged()
     }
 
     companion object {
         private const val PATH_COUNT_ADD = "/nakkda/count/add"
         private const val PATH_COUNT_REMOVE = "/nakkda/count/remove"
+        private const val PATH_COUNT_OPS = "/nakkda/count/ops"
         private const val PATH_STOP_SOUND = "/nakkda/count/stop"
         private const val PATH_STATE_REQUEST = "/nakkda/count/request"
         private const val PATH_CHART_REQUEST = "/nakkda/chart/request"
@@ -252,8 +163,6 @@ class WearListenerService : WearableListenerService() {
         private const val PATH_COUNT_RESET = "/nakkda/count/reset"
         private const val PATH_SCREEN_SAVE = "/nakkda/screen/save"
         private const val PATH_FISHING_END = "/nakkda/fishing/end"
-        private const val CHANNEL_ID = "nakkda_watch_record"
-        private const val NOTIF_ID = 1009
         private const val CAMERA_CHANNEL_ID = "nakkda_watch_camera"
         private const val CAMERA_NOTIF_ID = 1010
         // CameraLockActivity가 수신하는 브로드캐스트(워치 카메라 조작).

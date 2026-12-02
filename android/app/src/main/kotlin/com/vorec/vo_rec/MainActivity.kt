@@ -849,6 +849,17 @@ class MainActivity : FlutterActivity() {
                 "getEnabled" -> {
                     result.success(CatchLogService.isBtEnabled(this))
                 }
+                // 낚.다 워치 앱 연결 시 미디어 세션 끄기(워치에 음악 조작 화면이 뜨지 않게).
+                "getMediaOffWithWatch" -> {
+                    result.success(CatchLogService.isMediaOffWithWatch(this))
+                }
+                "setMediaOffWithWatch" -> {
+                    CatchLogService.prefsOf(this).edit().putBoolean(
+                        CatchLogService.PREFS_MEDIA_OFF_WITH_WATCH,
+                        call.argument<Boolean>("enabled") ?: true).apply()
+                    resyncBtSession()
+                    result.success(null)
+                }
                 "setEnabled" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: false
                     setBtEnabled(enabled)

@@ -13,6 +13,8 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
@@ -83,18 +85,22 @@ class CatchCounterActivity : Activity() {
         maybeNotifyWatchAvailable()
     }
 
-    /** 워치가 연결돼 있으면 "워치에서도 카운터 사용 가능" 안내 토스트를 띄운다.
-     *  연결된 Wear 노드가 있을 때만 노출 → 워치 사용자에게만 보인다. */
+    /**
+     * 화면을 열 때 안내 토스트 1회: 숫자판 바꾸기(화면 공간을 차지하던 아래 문구 대신).
+     * 워치가 연결돼 있으면 워치 안내를 같은 토스트 둘째 줄에 붙인다(토스트 두 개가 이어지지 않게).
+     * 연결 확인은 시간이 걸려 토스트가 늦게 뜨므로, 지난번 확인 결과로 바로 띄우고 결과는 다음을 위해 저장.
+     */
     private fun maybeNotifyWatchAvailable() {
+        val watch = prefs().getBoolean(PREFS_WATCH_SEEN, false)
+        Toast.makeText(
+            this,
+            if (watch) "← 좌우로 쓸어 숫자판 바꾸기 →\n⌚ 워치에서도 카운터 사용 가능"
+            else "← 좌우로 쓸어 숫자판 바꾸기 →",
+            Toast.LENGTH_SHORT,
+        ).show()
         try {
             Wearable.getNodeClient(this).connectedNodes.addOnSuccessListener { nodes ->
-                if (nodes.isNotEmpty()) {
-                    Toast.makeText(
-                        this,
-                        "⌚ 워치에서도 조과 카운터를 사용할 수 있어요",
-                        Toast.LENGTH_LONG,
-                    ).show()
-                }
+                prefs().edit().putBoolean(PREFS_WATCH_SEEN, nodes.isNotEmpty()).apply()
             }
         } catch (_: Exception) {}
     }
@@ -104,6 +110,14 @@ class CatchCounterActivity : Activity() {
     // (기존 시간창 방식은 증가 연타의 하향 지연만 막고, 감소 연타의 상향 지연을 못 막아
     //  0→2→1→0처럼 숫자가 되튀는 문제가 있었다.)
     private var pendingOps = 0
+
+    // −1 되돌리기(워치와 동일): 숫자는 바로 줄이고 삭제는 UNDO_MS 뒤에 보낸다. 그 안에 '되돌리기'면 취소.
+    private val pendingRemoves = ArrayList<Int>()
+    private val undoHandler = Handler(Looper.getMainLooper())
+    private val flushRunnable = Runnable { flushRemoves() }
+    private var undoView: View? = null
+    // 카운터별 숫자판 뷰 — 되돌리기 버튼을 두 숫자판 사이 가운데에 놓는 데 쓴다.
+    private val dialViews = ArrayList<View>()
 
     // 집계 변경 브로드캐스트(서비스 발신). 서비스는 ADD/REMOVE 1건당 정확히 1번 보낸다.
     // 우리 연산이 전부 파일에 반영된 순간(pendingOps==0)에만 파일값으로 동기화해
@@ -124,7 +138,9 @@ class CatchCounterActivity : Activity() {
     private fun applyFileCounts() {
         val fileCounts = CatchLogService.loadCountsFromFile(this)
         for (i in species.indices) {
-            counts[i] = fileCounts[species[i]] ?: 0
+            // 되돌리기 대기 중인 −1은 아직 파일에 없으므로 화면에선 빼서 보여 준다.
+            val waiting = pendingRemoves.count { it == i }
+            counts[i] = ((fileCounts[species[i]] ?: 0) - waiting).coerceAtLeast(0)
             updateDigits(i)
         }
     }
@@ -144,6 +160,7 @@ class CatchCounterActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        flushRemoves() // 화면을 벗어나면 미뤄 둔 −1을 바로 반영
         try { unregisterReceiver(countsReceiver) } catch (_: Exception) {}
     }
 
@@ -180,9 +197,12 @@ class CatchCounterActivity : Activity() {
         super.onConfigurationChanged(newConfig)
         pendingOps = 0
         val fileCounts = CatchLogService.loadCountsFromFile(this)
-        for (i in species.indices) counts[i] = fileCounts[species[i]] ?: 0
+        for (i in species.indices) {
+            counts[i] = ((fileCounts[species[i]] ?: 0) - pendingRemoves.count { it == i }).coerceAtLeast(0)
+        }
         digitCells.clear()
         setContentView(buildRoot())
+        showUndo(pendingRemoves.isNotEmpty())
     }
 
     // ── 스와이프로 스킨 순환(카운터별) ──────────────────────
@@ -282,26 +302,53 @@ class CatchCounterActivity : Activity() {
             gravity = Gravity.CENTER
         }
         for (i in species.indices) {
+            // 칸을 균등 분할하고, 카운터가 칸보다 크면(큰 글꼴·작은 화면·화면 분할) 칸에 맞게 축소.
             val lp = if (landscape)
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
             else
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT)
-            lp.gravity = Gravity.CENTER
-            box.addView(buildUnit(i), lp)
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            box.addView(buildUnit(i, landscape), lp)
         }
         root.addView(box,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        root.addView(TextView(this).apply {
-            text = "← 좌우로 쓸어 숫자판 바꾸기 →"
-            setTextColor(Color.parseColor("#5A6b7a"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        // −1 되돌리기: 화면 정중앙의 둥근 버튼(워치와 같은 위치). −1 직후 3초 동안만 보인다.
+        val frame = FrameLayout(this)
+        frame.addView(root, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        undoView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, 0)
-        })
-        return root
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#EE37474F"))
+                setStroke(dp(2), Color.parseColor("#88FFFFFF"))
+            }
+            elevation = dp(8).toFloat()
+            visibility = View.GONE
+            isClickable = true
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                undoRemoves()
+            }
+            addView(TextView(this@CatchCounterActivity).apply {
+                text = "↶"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+            })
+            addView(TextView(this@CatchCounterActivity).apply {
+                text = "되돌리기"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+            })
+        }
+        frame.addView(undoView, FrameLayout.LayoutParams(dp(76), dp(76), Gravity.CENTER))
+        return frame
     }
 
     /** 어종 1개 단위: 이름 + 숫자판 + [−][+]. 이 영역을 좌/우로 쓸면 이 카운터의 스킨만 바뀜. */
@@ -312,42 +359,91 @@ class CatchCounterActivity : Activity() {
         } catch (_: Exception) {}
     }
 
-    private fun buildUnit(index: Int): View {
+    /**
+     * 카운터 1개. 세로 화면: 이름 → 숫자판 → [−][+] (넘치면 칸에 맞게 축소).
+     * 가로 화면: 이름은 칸 맨 위(두 어종 이름이 같은 줄), 그 아래 남은 공간 가운데에 숫자판과
+     * +(위)/−(아래) 버튼 묶음. 좌우 대칭 — 왼쪽 카운터는 버튼이 숫자판 왼쪽, 오른쪽 카운터는 오른쪽.
+     * 버튼 묶음은 숫자판 기준으로 세로 가운데 정렬.
+     */
+    private fun buildUnit(index: Int, landscape: Boolean): View {
         val gd = unitSwipeDetector(index)
-        val unit = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(14), dp(8), dp(14))
-            @Suppress("ClickableViewAccessibility")
-            setOnTouchListener { _, e -> gd.onTouchEvent(e) }
-        }
-        unit.addView(TextView(this).apply {
+        val swipe = View.OnTouchListener { _, e -> gd.onTouchEvent(e) }
+        val name = TextView(this).apply {
             text = species[index]
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(10))
-        })
-
+        }
         val digitsStr = String.format("%03d", counts[index].coerceIn(0, 999))
         val cells = ArrayList<TextView>()
-        unit.addView(buildDigits(styleOf[index], digitsStr, cells))
+        val digits = buildDigits(styleOf[index], digitsStr, cells)
+        while (dialViews.size <= index) dialViews.add(digits)
+        dialViews[index] = digits
         while (digitCells.size <= index) digitCells.add(emptyList())
         digitCells[index] = cells
 
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, dp(16), 0, 0)
-        }
+        val minus = circleButton("−", "#37475A", "#263241") { change(index, -1) }
+        val plus = circleButton("+", "#D8673F", "#A6401F") { change(index, +1) }
+        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER }
         // 버튼은 항상 정사각(= 정원)으로 고정 — 회전 시 부모 제약에 눌려 타원이 되지 않게.
-        controls.addView(circleButton("−", "#37475A", "#263241") { change(index, -1) },
-            LinearLayout.LayoutParams(dp(76), dp(76)))
-        controls.addView(View(this), LinearLayout.LayoutParams(dp(22), dp(1)))
-        controls.addView(circleButton("+", "#D8673F", "#A6401F") { change(index, +1) },
-            LinearLayout.LayoutParams(dp(76), dp(76)))
-        unit.addView(controls)
-        return unit
+        if (!landscape) {
+            controls.orientation = LinearLayout.HORIZONTAL
+            controls.setPadding(0, dp(16), 0, 0)
+            controls.addView(minus, LinearLayout.LayoutParams(dp(76), dp(76)))
+            controls.addView(View(this), LinearLayout.LayoutParams(dp(22), dp(1)))
+            controls.addView(plus, LinearLayout.LayoutParams(dp(76), dp(76)))
+            val unit = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(14), dp(8), dp(14))
+                @Suppress("ClickableViewAccessibility")
+                setOnTouchListener(swipe)
+            }
+            unit.addView(name)
+            unit.addView(digits)
+            unit.addView(controls)
+            return FitLayout(this).apply { addView(unit) }
+        }
+
+        controls.orientation = LinearLayout.VERTICAL
+        controls.addView(plus, LinearLayout.LayoutParams(dp(76), dp(76)))
+        controls.addView(View(this), LinearLayout.LayoutParams(dp(1), dp(12)))
+        controls.addView(minus, LinearLayout.LayoutParams(dp(76), dp(76)))
+        // 왼쪽 카운터(2개 중 첫째)는 버튼을 숫자판 왼쪽에 — 화면 바깥쪽에 버튼이 오도록 좌우 대칭.
+        val buttonsLeft = species.size > 1 && index == 0
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            @Suppress("ClickableViewAccessibility")
+            setOnTouchListener(swipe)
+        }
+        val gap = LinearLayout.LayoutParams(dp(16), dp(1))
+        if (buttonsLeft) {
+            row.addView(controls); row.addView(View(this), gap); row.addView(digits)
+        } else {
+            row.addView(digits); row.addView(View(this), gap); row.addView(controls)
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(8), dp(4), dp(8), dp(8))
+            @Suppress("ClickableViewAccessibility")
+            setOnTouchListener(swipe)
+        }
+        column.addView(name)
+        column.addView(FitLayout(this).apply { addView(row) }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        // 어종 이름을 숫자판 가운데 위에 맞춘다(버튼 폭은 빼고). 배치가 끝난 뒤 숫자판의 실제 화면 위치로
+        // 계산하므로 칸에 맞춰 축소된 경우에도 정확하다.
+        digits.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val d = IntArray(2).also { digits.getLocationOnScreen(it) }
+            val n = IntArray(2).also { name.getLocationOnScreen(it) }
+            val dialCenter = d[0] + digits.width * digits.scaleX * (row.scaleX) / 2f
+            val nameCenter = n[0] - name.translationX + name.width / 2f
+            name.translationX = dialCenter - nameCenter
+        }
+        return column
     }
 
     // ── 숫자판(스킨별) ─────────────────────────────────────
@@ -493,6 +589,21 @@ class CatchCounterActivity : Activity() {
         if (delta < 0 && counts[index] <= 0) return
         counts[index] = (counts[index] + delta).coerceIn(0, 999)
         updateDigits(index)
+        if (delta < 0) {
+            // −1은 바로 보내지 않고 UNDO_MS 동안 되돌리기를 기다린다.
+            pendingRemoves.add(index)
+            showUndo(true)
+            undoHandler.removeCallbacks(flushRunnable)
+            undoHandler.postDelayed(flushRunnable, UNDO_MS)
+            return
+        }
+        // 미뤄 둔 −1을 먼저 보내야 서비스가 '이번 +1'이 아니라 원래 지우려던 기록을 지운다.
+        flushRemoves()
+        send(index, delta)
+    }
+
+    /** ± 명령을 서비스로 보낸다(브로드캐스트가 돌아올 때까지 로컬값 신뢰). */
+    private fun send(index: Int, delta: Int) {
         val action = if (delta > 0) CatchLogService.ACTION_ADD else CatchLogService.ACTION_REMOVE
         try {
             startService(Intent(this, CatchLogService::class.java).apply {
@@ -501,6 +612,55 @@ class CatchCounterActivity : Activity() {
             })
             pendingOps++ // 이 연산의 브로드캐스트가 돌아올 때까지 로컬값을 신뢰
         } catch (_: Exception) {}
+    }
+
+    /** 미뤄 둔 −1을 서비스로 보낸다(시간 만료·+1·화면 벗어남). */
+    private fun flushRemoves() {
+        undoHandler.removeCallbacks(flushRunnable)
+        if (pendingRemoves.isEmpty()) return
+        val list = ArrayList(pendingRemoves)
+        pendingRemoves.clear()
+        showUndo(false)
+        for (i in list) send(i, -1)
+    }
+
+    /** 되돌리기: 아무것도 지우지 않고 숫자만 원래대로. */
+    private fun undoRemoves() {
+        undoHandler.removeCallbacks(flushRunnable)
+        for (i in pendingRemoves) {
+            counts[i] = (counts[i] + 1).coerceAtMost(999)
+            updateDigits(i)
+        }
+        pendingRemoves.clear()
+        showUndo(false)
+    }
+
+    private fun showUndo(show: Boolean) {
+        val v = undoView ?: return
+        // 회전 직후처럼 아직 배치 전이면 위치가 틀리므로 배치가 끝난 뒤 한 번 더 맞춘다.
+        if (show) { placeUndo(v); v.post { placeUndo(v) } }
+        v.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * 되돌리기 버튼을 두 숫자판 중심의 가운데에 둔다 — 가로면 두 숫자판 사이, 세로면 위·아래 카운터 사이.
+     * (화면 정중앙은 가로에서 내비게이션 바·이름 줄 때문에 숫자판과 겹칠 수 있다.) 어종이 1개면 화면 가운데.
+     */
+    private fun placeUndo(v: View) {
+        v.translationX = 0f
+        v.translationY = 0f
+        if (dialViews.size < 2) return
+        val parent = v.parent as? View ?: return
+        val p = IntArray(2).also { parent.getLocationOnScreen(it) }
+        fun center(d: View): Pair<Float, Float> {
+            val loc = IntArray(2).also { d.getLocationOnScreen(it) }
+            val sx = (d.parent as? View)?.scaleX ?: 1f // 칸에 맞춰 축소된 경우
+            return loc[0] + d.width * sx / 2f to loc[1] + d.height * sx / 2f
+        }
+        val (ax, ay) = center(dialViews[0])
+        val (bx, by) = center(dialViews[1])
+        v.translationX = (ax + bx) / 2f - p[0] - parent.width / 2f
+        v.translationY = (ay + by) / 2f - p[1] - parent.height / 2f
     }
 
     /**
@@ -578,4 +738,44 @@ class CatchCounterActivity : Activity() {
                 })
             setOnClickListener { onClick() }
         }
+
+    companion object {
+        private const val UNDO_MS = 3_000L // −1 되돌리기 가능 시간(워치와 동일)
+        private const val PREFS_WATCH_SEEN = "counter_watch_seen" // 지난번 화면 열 때 워치 연결 여부
+    }
+}
+
+/**
+ * 자식(카운터 1개)을 원래 크기로 재 보고, 칸보다 크면 비율을 유지한 채 칸에 맞게 줄여 가운데 둔다.
+ * 평소엔 원래 크기(축소 없음). 큰 글꼴 설정·작은 화면·화면 분할에서 버튼이 잘리지 않게 하는 안전장치.
+ */
+private class FitLayout(context: Context) : FrameLayout(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val h = MeasureSpec.getSize(heightMeasureSpec)
+        val child = getChildAt(0)
+        if (child != null) {
+            val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            child.measure(free, free)
+            val cw = child.measuredWidth
+            val ch = child.measuredHeight
+            val scale = minOf(1f,
+                if (cw > 0 && w > 0) w.toFloat() / cw else 1f,
+                if (ch > 0 && h > 0) h.toFloat() / ch else 1f)
+            child.scaleX = scale
+            child.scaleY = scale
+        }
+        setMeasuredDimension(w, h)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val child = getChildAt(0) ?: return
+        val cw = child.measuredWidth
+        val ch = child.measuredHeight
+        val left = (width - cw) / 2
+        val top = (height - ch) / 2
+        child.layout(left, top, left + cw, top + ch)
+        child.pivotX = cw / 2f
+        child.pivotY = ch / 2f
+    }
 }

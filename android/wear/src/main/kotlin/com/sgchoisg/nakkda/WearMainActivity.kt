@@ -21,6 +21,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.os.VibrationEffect
+import org.json.JSONArray
+import org.json.JSONObject
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.PixelCopy
@@ -297,6 +299,11 @@ class WearMainActivity : ComponentActivity() {
     private val reconcileHandler = Handler(Looper.getMainLooper())
     private var pendingCounts: List<Int>? = null
     private val reconcileRunnable = Runnable { tryReconcile() }
+    // ── 폰 프로토콜 2: 번호 붙은 명령 대기열(연결이 끊겨도 잃지 않고, 폰 수신 확인 때까지 재전송) ──
+    // 폰이 상태에 proto≥2를 실어 보내면 사용. 구버전 폰(1)이면 예전처럼 단건 경로로 보낸다.
+    private var phoneProto = 1
+    private val opQueue = ArrayList<WatchOp>()
+    private val retryRunnable = Runnable { sendQueue(all = true) }
 
     // 유사 AOD: 화면은 계속 켜두되(FLAG_KEEP_SCREEN_ON) 일정 시간 조작이 없으면 창
     // 밝기만 낮추고, 터치·카운트 동작 시 원래 밝기로 복귀(시스템 Ambient 미지원 대체).
@@ -327,6 +334,8 @@ class WearMainActivity : ComponentActivity() {
         // 폰 설정 '화면 항상 켜두기'를 켜면 화면을 켜두고 유휴 시 창 밝기만 낮추는 '유사 AOD'로 동작.
         prefs = getSharedPreferences("wear_counter", Context.MODE_PRIVATE)
         loadSettings()
+        phoneProto = prefs.getInt("phone_proto", 1)
+        loadQueue()
         applyKeepOn()
         startOngoing()
         // 뒤로 버튼(물리 버튼·스와이프)으로 앱을 벗어나면 폰 카메라도 닫는다. 기본 뒤로 동작은 그대로.
@@ -572,6 +581,8 @@ class WearMainActivity : ComponentActivity() {
                 messageClient.sendMessage(id, PATH_REQUEST, ByteArray(0))
                 messageClient.sendMessage(id, PATH_CHART_REQUEST, ByteArray(0))
             }
+            // 앱이 꺼져 있던 동안 못 보낸 명령이 있으면 다시 보낸다.
+            sendQueue(all = true)
         }
         // 진입 시 최신값 즉시 반영.
         dataClient.dataItems.addOnSuccessListener { items ->
@@ -600,6 +611,7 @@ class WearMainActivity : ComponentActivity() {
         wristGesture.stop()
         dataClient.removeListener(dataListener)
         reconcileHandler.removeCallbacks(reconcileRunnable)
+        reconcileHandler.removeCallbacks(retryRunnable) // 대기열은 저장돼 있어 다음 진입 때 재전송
         dimHandler.removeCallbacks(dimRunnable)
         messageClient.removeListener(messageListener)
         // 화면이 꺼지면(앱 비가시) 폰 미리보기 전송 중지 — 배터리·블루투스 절약.
@@ -856,7 +868,7 @@ class WearMainActivity : ComponentActivity() {
         pendingCounts = null
         lastCatchAt = 0L
         lastBumpAt = SystemClock.elapsedRealtime()
-        sendToPhone(PATH_COUNT_RESET)
+        if (phoneProto >= 2) enqueue(OP_RESET, -1) else sendToPhone(PATH_COUNT_RESET)
         showToast("카운터 초기화")
     }
 
@@ -964,11 +976,30 @@ class WearMainActivity : ComponentActivity() {
         val c = map.getIntegerArrayList("counts") ?: arrayListOf()
         // 구버전 폰은 키가 없음 → 0(경과 시간 숨김).
         val last = map.getLong("last_catch_at", 0L)
+        // 신버전 폰: 프로토콜 버전과 처리한 명령 번호(수신 확인). 구버전 폰은 키가 없음 → 1, 확인 없음.
+        val proto = map.getInt("proto", 1)
+        val acked = map.getStringArrayList("acked")
         runOnUiThread {
             names = n.toList()
             lastCatchAt = last
+            if (proto != phoneProto) {
+                phoneProto = proto
+                prefs.edit().putInt("phone_proto", proto).apply()
+                // 폰이 구버전으로 바뀌면 대기열은 확인받을 길이 없다 → 비워서 숫자가 부풀지 않게.
+                if (proto < 2 && opQueue.isNotEmpty()) {
+                    opQueue.clear()
+                    saveQueue()
+                    reconcileHandler.removeCallbacks(retryRunnable)
+                }
+            }
+            if (acked != null && opQueue.isNotEmpty()) {
+                val done = acked.toHashSet()
+                if (opQueue.removeAll { it.id in done }) saveQueue()
+                if (opQueue.isEmpty()) reconcileHandler.removeCallbacks(retryRunnable)
+            }
             // 권위값은 바로 덮지 않고 보류 → 조용해지면(디바운스) 최종값만 반영.
-            pendingCounts = c.toList()
+            // 아직 폰이 처리하지 않은 대기열 명령은 권위값 위에 더해 보여 준다(되돌아감 방지).
+            pendingCounts = withQueued(c.toList())
             scheduleReconcile()
         }
     }
@@ -1061,7 +1092,12 @@ class WearMainActivity : ComponentActivity() {
     private fun plus(index: Int) {
         // 미뤄 둔 −1을 먼저 보내야 폰이 '이번 +1 기록'이 아니라 원래 지우려던 기록을 지운다.
         flushRemoves()
-        bump(index, 1, PATH_ADD)
+        if (phoneProto >= 2) {
+            bump(index, 1, null)
+            enqueue(OP_ADD, index)
+        } else {
+            bump(index, 1, PATH_ADD)
+        }
     }
 
     /** −1: 숫자는 바로 줄이고 삭제 전송은 3초 미룬다(그 안에 '되돌리기'로 취소 가능). */
@@ -1079,7 +1115,9 @@ class WearMainActivity : ComponentActivity() {
         val list = pendingRemoves
         if (list.isEmpty()) return
         pendingRemoves = emptyList()
-        for (i in list) send(PATH_REMOVE, i)
+        for (i in list) {
+            if (phoneProto >= 2) enqueue(OP_REMOVE, i) else send(PATH_REMOVE, i)
+        }
         lastBumpAt = SystemClock.elapsedRealtime()
         scheduleReconcile()
     }
@@ -1196,6 +1234,72 @@ class WearMainActivity : ComponentActivity() {
         sendColor(side)
     }
 
+    /** 명령을 대기열에 넣고(저장) 바로 보낸다. 폰 수신 확인 때까지 남아 재전송된다. */
+    private fun enqueue(op: String, index: Int) {
+        val seq = prefs.getLong("op_seq", 0L) + 1
+        var install = prefs.getString("install_id", null)
+        if (install == null) {
+            install = java.util.UUID.randomUUID().toString().take(8)
+            prefs.edit().putString("install_id", install).apply()
+        }
+        prefs.edit().putLong("op_seq", seq).apply()
+        val o = WatchOp("$install-$seq", op, index, names.getOrNull(index), System.currentTimeMillis())
+        opQueue.add(o)
+        saveQueue()
+        sendQueue(all = false, only = o)
+    }
+
+    /**
+     * 대기열 전송. 새 명령은 그것만 즉시 보내고([only]), 재전송 때는 미확인 전체를 앞에서부터 묶어 보낸다.
+     * 수신 확인이 없으면 RETRY_MS 뒤 다시(폰이 같은 번호는 한 번만 기록하므로 중복 걱정 없음).
+     */
+    private fun sendQueue(all: Boolean, only: WatchOp? = null) {
+        reconcileHandler.removeCallbacks(retryRunnable)
+        if (opQueue.isEmpty()) return
+        val batch = if (all || only == null) opQueue.take(MAX_OPS_PER_SEND) else listOf(only)
+        sendToPhone(PATH_OPS, opsJson(batch).toByteArray())
+        reconcileHandler.postDelayed(retryRunnable, RETRY_MS)
+    }
+
+    /** 폰 권위값 위에 아직 처리 안 된 대기열 명령을 순서대로 적용한 값(화면 표시용). */
+    private fun withQueued(base: List<Int>): List<Int> {
+        if (opQueue.isEmpty()) return base
+        val c = base.toMutableList()
+        for (o in opQueue) {
+            val i = names.indexOf(o.sp).takeIf { it >= 0 } ?: o.i
+            when (o.op) {
+                OP_ADD -> if (i in c.indices) c[i] = c[i] + 1
+                OP_REMOVE -> if (i in c.indices) c[i] = (c[i] - 1).coerceAtLeast(0)
+                OP_RESET -> for (k in c.indices) c[k] = 0
+            }
+        }
+        return c
+    }
+
+    private fun opsJson(ops: List<WatchOp>): String {
+        val a = JSONArray()
+        for (o in ops) {
+            val j = JSONObject().put("id", o.id).put("op", o.op).put("i", o.i).put("t", o.t)
+            if (o.sp != null) j.put("sp", o.sp)
+            a.put(j)
+        }
+        return a.toString()
+    }
+
+    private fun saveQueue() = prefs.edit().putString("op_queue", opsJson(opQueue)).apply()
+
+    private fun loadQueue() {
+        opQueue.clear()
+        try {
+            val a = JSONArray(prefs.getString("op_queue", "[]") ?: "[]")
+            for (k in 0 until a.length()) {
+                val j = a.getJSONObject(k)
+                opQueue.add(WatchOp(j.getString("id"), j.getString("op"), j.optInt("i", -1),
+                    j.optString("sp").ifEmpty { null }, j.optLong("t")))
+            }
+        } catch (_: Exception) {}
+    }
+
     companion object {
         private const val PATH_STATE = "/nakkda/count/state"
         private const val PATH_ADD = "/nakkda/count/add"
@@ -1218,6 +1322,12 @@ class WearMainActivity : ComponentActivity() {
         private const val PATH_SETTINGS = "/nakkda/settings"
         private const val PATH_SETTINGS_COLOR = "/nakkda/settings/color"
         private const val PATH_COUNT_RESET = "/nakkda/count/reset"
+        private const val PATH_OPS = "/nakkda/count/ops" // 프로토콜 2: 번호 붙은 명령 묶음(JSON)
+        private const val OP_ADD = "add"
+        private const val OP_REMOVE = "remove"
+        private const val OP_RESET = "reset"
+        private const val RETRY_MS = 5_000L        // 수신 확인이 없으면 재전송 간격
+        private const val MAX_OPS_PER_SEND = 100   // 폰 수신 확인 창(200)보다 작게
         private const val PATH_SCREEN_SAVE = "/nakkda/screen/save"
         private const val PATH_FISHING_END = "/nakkda/fishing/end"
         private const val CH_ONGOING = "nakkda_ongoing"
@@ -2302,3 +2412,6 @@ private fun DrawScope.drawCatchTide(
         }
     }
 }
+
+/** 폰으로 보낼 조과 명령 1건(대기열 항목). id=설치ID-순번, sp=어종명, t=누른 시각. */
+private data class WatchOp(val id: String, val op: String, val i: Int, val sp: String?, val t: Long)

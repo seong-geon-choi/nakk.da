@@ -38,6 +38,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     with WidgetsBindingObserver {
   // 블루투스 버튼 연동 / 조과 효과(음성) 사용여부 — 메뉴명 옆 스위치용(BtRemoteService 기반).
   bool _btEnabled = false;
+  bool _mediaOffWithWatch = true; // 워치 앱 연결 시 블루투스 버튼 연동(미디어 세션) 끄기
   bool _soundEnabled = false;
   // 동영상 모드(일반/블랙박스)와 블랙박스 저장 길이(분) — 네이티브 설정(워치와 동기화).
   bool _blackbox = false;
@@ -52,11 +53,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
   Future<void> _loadToggleStates() async {
     final bt = await BtRemoteService.getEnabled();
+    final mediaOff = await BtRemoteService.getMediaOffWithWatch();
     final snd = await BtRemoteService.getSoundEnabled();
     final video = await VideoTools.settings();
     if (!mounted) return;
     setState(() {
       _btEnabled = bt;
+      _mediaOffWithWatch = mediaOff;
       _soundEnabled = snd;
       _blackbox = video.blackbox;
       _bbMinutes = video.minutes;
@@ -411,6 +414,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                 ));
                 _loadToggleStates();
               },
+            ),
+            SwitchListTile(
+              contentPadding: _kNoChevronPadding,
+              secondary: const Icon(Icons.watch_outlined),
+              title: const Text('워치 앱 사용 중엔 버튼 연동 끄기'),
+              subtitle: const Text(
+                  '낚.다 워치 앱이 연결되면 블루투스 버튼 연동을 잠시 꺼서 워치에 음악 조작 화면이 뜨지 않게 합니다'),
+              value: _mediaOffWithWatch,
+              onChanged: _btEnabled
+                  ? (v) async {
+                      await BtRemoteService.setMediaOffWithWatch(v);
+                      if (mounted) setState(() => _mediaOffWithWatch = v);
+                    }
+                  : null,
             ),
             ListTile(
               leading: const Icon(Icons.record_voice_over_outlined),

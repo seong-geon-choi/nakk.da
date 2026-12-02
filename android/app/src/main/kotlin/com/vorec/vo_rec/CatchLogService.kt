@@ -9,13 +9,13 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.*
-import android.speech.tts.TextToSpeech
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.documentfile.provider.DocumentFile
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import org.json.JSONArray
@@ -39,6 +39,12 @@ data class SoundItem(val type: String, val value: String, val label: String = ""
         const val TYPE_AUDIO = "audio"
     }
 }
+
+/** 조과 명령 1건. id=워치 요청 번호(null=구버전 워치, 중복 검사 안 함), at=워치에서 누른 시각(null=지금). */
+data class CatchOp(val id: String?, val op: String, val index: Int, val species: String?, val at: Long?)
+
+/** 조과 명령 적용 결과: species=대상 어종, changed=파일이 실제로 바뀌었는지(피드백 판단용). */
+data class OpResult(val op: CatchOp, val species: String?, val changed: Boolean)
 
 /**
  * 조과(어획) 기록 서비스.
@@ -115,6 +121,29 @@ class CatchLogService : Service() {
         /** 블루투스 버튼 연동이 사용자에 의해 켜져 있는지(기본 꺼짐). */
         fun isBtEnabled(context: Context): Boolean =
             prefsOf(context).getBoolean(PREFS_BTMAP_ENABLED_KEY, false)
+
+        // 낚.다 워치 앱이 연결돼 있으면 미디어 세션(블루투스 버튼 연동용)을 띄우지 않는다(기본 켜짐).
+        // 미디어 세션이 '재생 중'이면 워치가 음악 조작 화면을 자동으로 띄워 카운터 앱을 가리기 때문.
+        const val PREFS_MEDIA_OFF_WITH_WATCH = "catch_media_off_with_watch"
+        // 워치 앱이 선언하는 기능 이름(wear res/values/wear.xml) — 구버전 워치 앱엔 없어 '연결 안 됨'으로 본다.
+        const val WATCH_APP_CAPABILITY = "nakkda_watch_counter"
+
+        fun isMediaOffWithWatch(context: Context): Boolean =
+            prefsOf(context).getBoolean(PREFS_MEDIA_OFF_WITH_WATCH, true)
+
+        /** 낚.다 워치 앱이 지금 연결돼 있는지(최대 3초 블록 — 백그라운드 스레드에서 호출). */
+        fun watchAppConnected(context: Context): Boolean = try {
+            val nodes = Tasks.await(
+                Wearable.getCapabilityClient(context)
+                    .getCapability(WATCH_APP_CAPABILITY, CapabilityClient.FILTER_REACHABLE),
+                3, TimeUnit.SECONDS,
+            ).nodes
+            android.util.Log.i("NakkdaWear", "워치 앱 연결 확인: ${nodes.size}대")
+            nodes.isNotEmpty()
+        } catch (e: Exception) {
+            android.util.Log.w("NakkdaWear", "워치 앱 연결 확인 실패: $e")
+            false
+        }
 
         /**
          * 블루투스 리모컨 카운트 기본값을 최초 1회만 시드한다(앱 시작 시 호출).
@@ -213,7 +242,7 @@ class CatchLogService : Service() {
         /** 현재 어종별 조과 수를 Data Layer로 워치에 push(워치 화면 실시간 표시용).
          *  세션 실행 여부와 무관하게 호출 가능(워치 진입 시 최신 설정 요청 응답 등).
          *  names[i]=어종명, counts[i]=해당 어종 오늘 조과 수(어종 순서 일치). */
-        fun pushStateToWatch(context: Context) {
+        fun pushStateToWatch(context: Context): Unit = synchronized(fileLock) {
             try {
                 val names = loadSpecies(context)
                 val counts = loadCountsFromFile(context)
@@ -224,6 +253,10 @@ class CatchLogService : Service() {
                     dataMap.putIntegerArrayList("counts", countList)
                     // 워치 요약 화면 '마지막 조과 N분 전'용(0=오늘 조과 없음).
                     dataMap.putLong("last_catch_at", lastCatchAtMillis(context))
+                    // 프로토콜 2: 새 워치가 번호 붙은 명령·재전송을 쓰도록 알리고, 처리한 번호를 돌려준다.
+                    // (같은 잠금 안에서 숫자와 함께 읽으므로 '처리됨'과 숫자가 항상 일치한다. 구버전 워치는 무시.)
+                    dataMap.putInt("proto", WATCH_PROTO)
+                    dataMap.putStringArrayList("acked", ArrayList(doneOps(context).takeLast(OPS_ACK_SEND)))
                     // 같은 값이어도 아이템이 갱신되도록 타임스탬프를 포함(동기화 트리거).
                     dataMap.putLong("ts", System.currentTimeMillis())
                 }.asPutDataRequest().setUrgent()
@@ -514,8 +547,8 @@ class CatchLogService : Service() {
         private fun fmtCoord(v: Double) = String.format(Locale.US, "%.4f", v)
 
         /** Dart MdSerializer.serializeEntry와 동일 형식의 조과 항목(🎣). */
-        private fun catchEntry(species: String, lat: Double?, lng: Double?): String {
-            val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        private fun catchEntry(species: String, lat: Double?, lng: Double?, at: Long? = null): String {
+            val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(at ?: System.currentTimeMillis()))
             val header = if (lat != null && lng != null)
                 "### $ts | 🛰 ${fmtCoord(lat)}, ${fmtCoord(lng)}" else "### $ts"
             return "\n---\n\n$header\n- 🎣 $species\n"
@@ -570,15 +603,37 @@ class CatchLogService : Service() {
             null
         }
 
-        /** 조과 항목 추가(파일 없으면 헤더부터 생성). */
-        fun appendCatchToFile(context: Context, species: String, lat: Double?, lng: Double?) {
-            val existing = readMd(context) ?: fileHeader()
-            writeMd(context, existing + catchEntry(species, lat, lng))
-        }
+        /**
+         * 조과 항목 추가(파일 없으면 헤더부터 생성).
+         * [at]=워치에서 누른 시각(재전송으로 늦게 도착한 기록): 그 날짜 파일의 시간 순서 자리에 넣는다.
+         */
+        fun appendCatchToFile(context: Context, species: String, lat: Double?, lng: Double?, at: Long? = null): Unit =
+            synchronized(fileLock) {
+                if (at == null) {
+                    val existing = readMd(context) ?: fileHeader()
+                    writeMd(context, existing + catchEntry(species, lat, lng))
+                } else {
+                    val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(at))
+                    val existing = readMd(context, date) ?: fileHeader(date)
+                    val entry = catchEntry(species, lat, lng, at)
+                    val segs = existing.split("\n---\n").toMutableList()
+                    // 누른 시각보다 늦은 첫 항목 앞에 끼운다(없으면 맨 끝). 헤더 형식은 '### yyyy-MM-dd HH:mm:ss'.
+                    val ts = entry.substringAfter("### ").take(19)
+                    val pos = (1 until segs.size).firstOrNull { i ->
+                        val h = segs[i].trimStart().removePrefix("### ").take(19)
+                        segs[i].trimStart().startsWith("### ") && h > ts
+                    }
+                    if (pos == null) writeMd(context, existing + entry, date)
+                    else {
+                        segs.add(pos, entry.removePrefix("\n---\n"))
+                        writeMd(context, segs.joinToString("\n---\n"), date)
+                    }
+                }
+            }
 
         /** 그날 파일에서 해당 어종의 마지막 조과 항목 1건 제거. */
-        fun removeLastCatchFromFile(context: Context, species: String) {
-            val txt = readMd(context) ?: return
+        fun removeLastCatchFromFile(context: Context, species: String): Unit = synchronized(fileLock) {
+            val txt = readMd(context) ?: return@synchronized
             val segs = txt.split("\n---\n").toMutableList()
             var removeAt = -1
             for (i in 1 until segs.size) {
@@ -619,8 +674,8 @@ class CatchLogService : Service() {
         }
 
         /** 어종 무관: 그날 파일에서 가장 최근 조과 항목 1건(🎣 포함 블록) 제거. */
-        fun removeLastAnyCatchFromFile(context: Context) {
-            val txt = readMd(context) ?: return
+        fun removeLastAnyCatchFromFile(context: Context): Unit = synchronized(fileLock) {
+            val txt = readMd(context) ?: return@synchronized
             val segs = txt.split("\n---\n").toMutableList()
             var removeAt = -1
             for (i in 1 until segs.size) {
@@ -636,8 +691,8 @@ class CatchLogService : Service() {
          * 오늘 파일의 조과 기록(- 🎣 줄)을 전부 삭제. 조과 줄만 있던 항목은 통째로 지우고,
          * 사용자가 사진·글을 덧붙인 항목은 🎣 줄만 지워 나머지 내용은 보존한다.
          */
-        fun clearAllCatchesFromFile(context: Context) {
-            val txt = readMd(context) ?: return
+        fun clearAllCatchesFromFile(context: Context): Unit = synchronized(fileLock) {
+            val txt = readMd(context) ?: return@synchronized
             val segs = txt.split("\n---\n")
             val out = ArrayList<String>(segs.size)
             out.add(segs[0])
@@ -657,7 +712,7 @@ class CatchLogService : Service() {
         }
 
         /** 오늘 파일에 사진 항목(![](경로))을 추가 — Dart MdSerializer와 같은 형식. */
-        fun appendPhotoToFile(context: Context, path: String, lat: Double?, lng: Double?) {
+        fun appendPhotoToFile(context: Context, path: String, lat: Double?, lng: Double?): Unit = synchronized(fileLock) {
             val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
             val header = if (lat != null && lng != null)
                 "### $ts | 🛰 ${fmtCoord(lat)}, ${fmtCoord(lng)}" else "### $ts"
@@ -682,6 +737,111 @@ class CatchLogService : Service() {
         fun loadCount(context: Context, species: String): Int =
             loadCountsFromFile(context)[species] ?: 0
 
+        // ── 워치 조과 명령(프로토콜 2: 요청 번호·누른 시각·재전송) ─────────────
+        // 구버전 워치는 /nakkda/count/add 등 단건 경로를 그대로 쓰고(번호 없음 → 중복 검사 안 함),
+        // 새 워치는 폰 상태에 proto≥2가 보이면 번호 붙은 명령 묶음(/nakkda/count/ops)을 보낸다.
+        /** 워치에 알리는 폰 프로토콜 버전. */
+        const val WATCH_PROTO = 2
+        const val ACTION_OPS = "com.sgchoisg.nakkda.CATCH_OPS"
+        const val EXTRA_OPS = "ops"
+        const val OP_ADD = "add"
+        const val OP_REMOVE = "remove"
+        const val OP_RESET = "reset"
+        private const val PREFS_OPS_DONE_KEY = "watch_ops_done"
+        private const val OPS_DONE_KEEP = 300  // 중복 검사용으로 기억할 처리 번호 수
+        private const val OPS_ACK_SEND = 200   // 워치에 수신 확인으로 보낼 최근 번호 수
+        // 누른 지 이 시간 안에 처리된 +1에만 폰의 현재 좌표를 붙인다(늦게 도착한 기록에 엉뚱한 좌표 방지).
+        private const val OP_LOCATION_MAX_AGE_MS = 10 * 60_000L
+
+        /** 조과 파일 수정·워치 상태 전송을 직렬화하는 잠금(세션 io 스레드와 워치 수신 스레드가 동시에 쓰지 않게). */
+        val fileLock = Any()
+
+        fun opsToJson(ops: List<CatchOp>): String {
+            val a = JSONArray()
+            for (o in ops) {
+                val j = JSONObject().put("op", o.op).put("i", o.index)
+                if (o.id != null) j.put("id", o.id)
+                if (o.species != null) j.put("sp", o.species)
+                if (o.at != null) j.put("t", o.at)
+                a.put(j)
+            }
+            return a.toString()
+        }
+
+        /** 워치 명령 묶음(JSON 배열) 해석. 모르는 명령·깨진 항목은 건너뛴다(신버전 워치 대비). */
+        fun parseOps(json: String?): List<CatchOp> = try {
+            val a = JSONArray(json ?: "[]")
+            (0 until a.length()).mapNotNull { k ->
+                val j = a.optJSONObject(k) ?: return@mapNotNull null
+                val op = j.optString("op")
+                if (op != OP_ADD && op != OP_REMOVE && op != OP_RESET) return@mapNotNull null
+                CatchOp(
+                    id = j.optString("id").ifEmpty { null },
+                    op = op,
+                    index = j.optInt("i", -1),
+                    species = j.optString("sp").ifEmpty { null },
+                    at = if (j.has("t")) j.optLong("t") else null,
+                )
+            }
+        } catch (_: Exception) { emptyList() }
+
+        private fun doneOps(context: Context): List<String> =
+            strArray(prefsOf(context).getString(PREFS_OPS_DONE_KEY, "[]"))
+
+        private fun markOpDone(context: Context, id: String) {
+            val list = doneOps(context).toMutableList()
+            list.add(id)
+            val keep = list.takeLast(OPS_DONE_KEEP)
+            prefsOf(context).edit().putString(PREFS_OPS_DONE_KEY, JSONArray(keep).toString()).commit()
+        }
+
+        /**
+         * 명령들을 순서대로 오늘(또는 누른 날짜) 파일에 반영한다. 이미 처리한 번호는 건너뛴다(재전송 중복 방지).
+         * 폰 화면·알림·워치 어디서 온 조과든 같은 기록이 되도록 하는 공용 경로. 백그라운드 스레드에서 호출.
+         */
+        fun applyOps(context: Context, ops: List<CatchOp>): List<OpResult> {
+            val now = System.currentTimeMillis()
+            val needLoc = ops.any { it.op == OP_ADD && (it.at == null || now - it.at <= OP_LOCATION_MAX_AGE_MS) }
+            val loc = if (needLoc) lastLocationBlocking(context) else null
+            val species = loadSpecies(context)
+            val out = ArrayList<OpResult>()
+            for (o in ops) {
+                synchronized(fileLock) {
+                    if (o.id == null || o.id !in doneOps(context)) {
+                        // 어종은 이름 우선(워치 대기 중 폰에서 어종 순서가 바뀌어도 맞게), 없으면 순번.
+                        val sp = o.species?.takeIf { it in species } ?: species.getOrNull(o.index)
+                        val changed = when (o.op) {
+                            OP_ADD -> if (sp == null) false else {
+                                val l = if (o.at == null || now - o.at <= OP_LOCATION_MAX_AGE_MS) loc else null
+                                appendCatchToFile(context, sp, l?.first, l?.second, o.at)
+                                true
+                            }
+                            OP_REMOVE -> if (sp == null || loadCount(context, sp) <= 0) false else {
+                                removeLastCatchFromFile(context, sp); true
+                            }
+                            else -> { // reset
+                                val had = loadCountsFromFile(context).values.any { it > 0 }
+                                clearAllCatchesFromFile(context)
+                                had
+                            }
+                        }
+                        if (o.id != null) markOpDone(context, o.id)
+                        out.add(OpResult(o, sp, changed))
+                    }
+                }
+            }
+            return out
+        }
+
+        /** 처리 결과의 마지막 변경 1건만 피드백(재전송으로 여러 건이 한꺼번에 와도 한 번만 소리). */
+        fun playFeedback(fb: CatchFeedback, results: List<OpResult>) {
+            val last = results.lastOrNull { it.changed } ?: return
+            when (last.op.op) {
+                OP_ADD -> last.species?.let { fb.onAdd(it) }
+                OP_REMOVE -> fb.onRemove()
+            }
+        }
+
         fun start(context: Context, speciesJson: String) {
             val intent = Intent(context, CatchLogService::class.java)
                 .apply { putExtra(EXTRA_SPECIES_LIST, speciesJson) }
@@ -699,26 +859,18 @@ class CatchLogService : Service() {
 
     private val io = Executors.newSingleThreadExecutor()
 
+    // 조과 효과음·진동(세션 없는 워치 기록과 같은 소리). onCreate에서 생성, onDestroy에서 해제.
+    private lateinit var feedback: CatchFeedback
+    // onCreate에서 포그라운드 시작이 거부됐는지(이때 온 워치 명령은 세션 없는 경로로 처리).
+    private var foregroundDenied = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var destroyed = false
+    // 세션 중 워치 앱이 연결/해제되면 미디어 세션을 다시 맞춘다('워치 앱 연결 시 끄기').
+    private val capabilityListener = CapabilityClient.OnCapabilityChangedListener { syncMediaButton() }
+
     // 블루투스 리모컨/이어폰 미디어 버튼 수신용 무음 세션.
     private var mediaButton: MediaButtonSession? = null
 
-    // 조과 효과음용 TTS(한국어). onCreate에서 초기화, onDestroy에서 종료.
-    private var tts: TextToSpeech? = null
-    @Volatile private var ttsReady = false
-    @Volatile private var player: MediaPlayer? = null
-    // 미디어 즉시 건너뛰기: 연타 시 중간 효과음은 건너뛰고 마지막 것만 재생(디바운스).
-    private val feedbackHandler = Handler(Looper.getMainLooper())
-    @Volatile private var pendingSoundItem: SoundItem? = null
-    private val playPendingRunnable = Runnable {
-        val item = pendingSoundItem ?: return@Runnable
-        pendingSoundItem = null
-        io.execute { playItem(item) }
-    }
-    // 순차 재생용 커서(+1·삭제 각각). 랜덤 순서면 쓰이지 않는다.
-    private var addSeq = 0
-    private var delSeq = 0
-    // 마지막으로 적용한 음성 이름(바뀔 때만 setVoice 조회).
-    private var appliedVoice: String? = null
     // 알림 post 시각을 세션 동안 고정 — +1 갱신 때마다 현재 시각으로 찍히면
     // 알림창에서 맨 위로 재정렬되므로, 한 번 정해 유지해 위치를 보존한다.
     private val notifWhen = System.currentTimeMillis()
@@ -738,6 +890,7 @@ class CatchLogService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        feedback = CatchFeedback(this)
         createNotificationChannel()
         // 서비스가 떠 있으면(=알림이 보이면) 활성으로 간주 → 메모화면 FAB 상태와 일치.
         setActive(true)
@@ -751,6 +904,9 @@ class CatchLogService : Service() {
                 startForeground(NOTIFICATION_ID, notif)
             }
         } catch (e: SecurityException) {
+            // 안드로이드가 포그라운드 시작을 거부(백그라운드 위치 제한 등) → 세션 없이 처리하고 종료.
+            foregroundDenied = true
+            setActive(false)
             stopSelf()
         }
         // 자정(날짜 변경) 시 자동 종료 — 경로 기록 서비스와 동일.
@@ -763,130 +919,8 @@ class CatchLogService : Service() {
         }
         // 리모컨 미디어 버튼 수신(화면 꺼짐 포함).
         syncMediaButton()
-        // 조과 효과음(TTS) 초기화 — 첫 발화 지연을 줄이려 서비스 시작 때 엔진을 띄운다.
-        tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                try { tts?.language = Locale.KOREAN } catch (_: Exception) {}
-                ttsReady = true
-            }
-        }
-    }
-
-    /**
-     * 카운트 피드백: 효과음과 진동은 서로 독립이다.
-     * - 효과음 켜짐 + 미디어 볼륨 ≥1: TTS([textIfSound]) — 미디어 스트림이라 들린다.
-     * - 진동 켜짐: 미디어 볼륨·효과음과 무관하게 항상 짧은 진동(동시 발생 가능).
-     */
-    private fun countFeedback(itemIfSound: () -> SoundItem?) {
-        val am = getSystemService(AUDIO_SERVICE) as? AudioManager
-        val mediaVol = am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
-        if (isSoundEnabled(this) && mediaVol > 0) {
-            val item = itemIfSound()
-            if (item != null) {
-                // 재생 중인 효과음은 즉시 중단(건너뛰기 느낌). 실제 재생은 짧게 디바운스 →
-                // 연타 시 중간 미디어는 건너뛰고 마지막 것만 재생된다.
-                stopPlayback()
-                pendingSoundItem = item
-                feedbackHandler.removeCallbacks(playPendingRunnable)
-                feedbackHandler.postDelayed(playPendingRunnable, 140L)
-            }
-        }
-        if (isVibrateEnabled(this)) vibrateShort()
-    }
-
-    /** 진행 중인 효과음(TTS·오디오)을 모두 중단 — 새 카운트 시작 전 flush. */
-    private fun stopPlayback() {
-        try { tts?.stop() } catch (_: Exception) {}
-        val p = player
-        player = null
-        try { p?.stop(); p?.release() } catch (_: Exception) {}
-    }
-
-    /** 추임새 1개 재생: 텍스트는 TTS, 오디오는 내부 저장 파일을 미디어 스트림으로. */
-    private fun playItem(item: SoundItem) {
-        stopPlayback()
-        if (item.isAudio) playAudio(item.value) else speak(item.value, flush = true)
-    }
-
-    /** 내부 저장 오디오 파일을 재생(미디어 스트림 → 음악과 공존·미디어 볼륨 기준). */
-    private fun playAudio(fileName: String) {
-        val f = soundFile(this, fileName)
-        if (!f.exists()) return
         try {
-            val mp = MediaPlayer()
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build())
-            mp.setDataSource(f.absolutePath)
-            mp.setOnCompletionListener {
-                try { it.release() } catch (_: Exception) {}
-                if (player === it) player = null
-            }
-            mp.setOnErrorListener { p, _, _ ->
-                try { p.release() } catch (_: Exception) {}
-                if (player === p) player = null
-                true
-            }
-            mp.prepare() // 로컬 짧은 클립이라 즉시 준비(io 스레드에서 호출됨).
-            player = mp
-            mp.start()
-        } catch (_: Exception) {}
-    }
-
-    /** 짧은 진동(약 40ms). */
-    private fun vibrateShort() {
-        try {
-            val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                getSystemService(VIBRATOR_SERVICE) as Vibrator
-            }
-            vib.vibrate(
-                VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE))
-        } catch (_: Exception) {}
-    }
-
-    /** 설정 순서(순차/랜덤)에 맞춰 목록에서 다음 항목을 고른다. */
-    private fun nextItem(items: List<SoundItem>, isDel: Boolean): SoundItem? {
-        if (items.isEmpty()) return null
-        if (soundOrder(this) != "sequential") return items.randomOrNull()
-        val idx = ((if (isDel) delSeq else addSeq) % items.size + items.size) % items.size
-        if (isDel) delSeq = idx + 1 else addSeq = idx + 1
-        return items[idx]
-    }
-
-    /** +1 안내 항목을 모드에 맞게 생성. 마릿수 안내는 항상 텍스트(TTS). */
-    private fun catchAnnounce(species: String): SoundItem? = when (soundMode(this)) {
-        "phrase" -> nextItem(loadAddItems(this), false)
-        "count" -> SoundItem(SoundItem.TYPE_TEXT, "$species ${loadCount(this, species)}마리")
-        else -> { // both: 10·20…500마리는 마릿수, 그 외는 추임새
-            val n = loadCount(this, species)
-            if (n in 1..500 && n % 10 == 0) SoundItem(SoundItem.TYPE_TEXT, "$species ${n}마리")
-            else nextItem(loadAddItems(this), false)
-        }
-    }
-
-    /** TTS 발화. flush=true면 기존 큐를 끊고 즉시, false면 뒤에 이어서. */
-    private fun speak(text: String, flush: Boolean) {
-        if (!ttsReady) return
-        val t = tts ?: return
-        try {
-            t.setPitch(soundPitch(this))
-            t.setSpeechRate(soundRate(this))
-            val vname = soundVoice(this)
-            if (vname != appliedVoice) {
-                appliedVoice = vname
-                val v = if (vname.isEmpty()) t.defaultVoice
-                        else t.voices?.firstOrNull { it.name == vname }
-                if (v != null) t.voice = v
-            }
-        } catch (_: Exception) {}
-        val mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-        try {
-            t.speak(text, mode, null, "nakkda_catch_${System.currentTimeMillis()}")
+            Wearable.getCapabilityClient(this).addListener(capabilityListener, WATCH_APP_CAPABILITY)
         } catch (_: Exception) {}
     }
 
@@ -897,7 +931,19 @@ class CatchLogService : Service() {
      */
     private fun syncMediaButton() {
         // 미디어 버튼만 연동(볼륨 후킹·다른 미디어 우선 기능 제거).
-        val has = isBtEnabled(this) && loadKeyMap(this).isNotEmpty()
+        val want = isBtEnabled(this) && loadKeyMap(this).isNotEmpty()
+        if (!want || !isMediaOffWithWatch(this)) { applyMediaButton(want); return }
+        // '워치 앱 연결 시 끄기'가 켜져 있으면 워치 연결을 확인한 뒤 결정(조회는 백그라운드).
+        try {
+            io.execute {
+                val watch = watchAppConnected(this)
+                android.util.Log.i("NakkdaWear", "미디어 세션: 워치 앱 연결=$watch → ${if (watch) "끔" else "켬"}")
+                mainHandler.post { if (!destroyed) applyMediaButton(!watch) }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun applyMediaButton(has: Boolean) {
         if (has && mediaButton == null) {
             mediaButton = MediaButtonSession(this, "nakkda_catch") { keyCode ->
                 onRemoteKey(keyCode)
@@ -956,8 +1002,30 @@ class CatchLogService : Service() {
                 }
                 return START_STICKY
             }
+            ACTION_OPS -> {
+                // 워치 조과 명령(구버전 단건·신버전 번호 묶음 공통). 세션이 꺼져 있었으면 이 명령으로 켜진 것.
+                val ops = parseOps(intent.getStringExtra(EXTRA_OPS))
+                val run = Runnable {
+                    val results = applyOps(this, ops)
+                    // 결과 숫자와 수신 확인(처리 번호)을 워치로 — 전부 중복이어도 보내 워치 대기열을 비우게 한다.
+                    sendCountsChanged()
+                    updateNotification()
+                    playFeedback(feedback, results)
+                }
+                if (foregroundDenied) {
+                    // 세션을 켜지 못했다 → 명령은 잃지 않도록 세션 없는 경로로 기록.
+                    val app = applicationContext
+                    Thread { app.recordWatchOpsWithoutSession(ops) }.start()
+                    return START_NOT_STICKY
+                }
+                try { io.execute(run) } catch (_: Exception) {
+                    val app = applicationContext
+                    Thread { app.recordWatchOpsWithoutSession(ops) }.start()
+                }
+                return START_STICKY
+            }
             ACTION_STOP_SOUND -> {
-                stopPlayback() // 재생 중인 추임새/TTS만 중지
+                feedback.stopPlayback() // 재생 중인 추임새/TTS만 중지
                 return START_STICKY
             }
             ACTION_SYNC_BT -> {
@@ -979,15 +1047,13 @@ class CatchLogService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed = true
+        try { Wearable.getCapabilityClient(this).removeListener(capabilityListener) } catch (_: Exception) {}
         setActive(false)
         try { unregisterReceiver(dateChangedReceiver) } catch (_: Exception) {}
         mediaButton?.stop()
         mediaButton = null
-        try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
-        tts = null
-        try { player?.release() } catch (_: Exception) {}
-        player = null
-        feedbackHandler.removeCallbacks(playPendingRunnable)
+        feedback.release()
         io.shutdown()
         super.onDestroy()
     }
@@ -1004,8 +1070,8 @@ class CatchLogService : Service() {
             // 조과 수를 먼저 반영(워치·알림 즉시 갱신) → 미디어는 그 다음에 재생.
             sendCountsChanged()
             updateNotification()
-            // 음성 문구는 안내 모드에 따름(진동은 countFeedback 내부에서 별도 처리).
-            countFeedback { catchAnnounce(species) }
+            // 음성 문구는 안내 모드에 따름(진동은 CatchFeedback 내부에서 별도 처리).
+            feedback.onAdd(species)
         }
     }
 
@@ -1019,7 +1085,7 @@ class CatchLogService : Service() {
             sendCountsChanged()
             updateNotification()
             // 실제로 지워진 경우에만 삭제 피드백(멘트/오디오 / 진동).
-            if (had) countFeedback { nextItem(loadDelItems(this), true) }
+            if (had) feedback.onRemove()
         }
     }
 
@@ -1031,7 +1097,7 @@ class CatchLogService : Service() {
             // 조과 수를 먼저 반영 → 미디어는 그 다음.
             sendCountsChanged()
             updateNotification()
-            if (had) countFeedback { nextItem(loadDelItems(this), true) }
+            if (had) feedback.onRemove()
         }
     }
 

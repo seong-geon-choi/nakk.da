@@ -85,6 +85,22 @@ class BtRemoteService {
     } catch (_) {}
   }
 
+  /// 낚.다 워치 앱이 연결돼 있으면 블루투스 버튼 연동(미디어 세션)을 끌지. 기본 켜짐.
+  /// (미디어 세션이 켜져 있으면 워치가 음악 조작 화면을 자동으로 띄워 카운터를 가린다.)
+  static Future<bool> getMediaOffWithWatch() async {
+    try {
+      return await _channel.invokeMethod<bool>('getMediaOffWithWatch') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> setMediaOffWithWatch(bool enabled) async {
+    try {
+      await _channel.invokeMethod('setMediaOffWithWatch', {'enabled': enabled});
+    } catch (_) {}
+  }
+
   /// 조과 효과음(TTS 음성) 사용 여부. 기본 켜짐.
   static Future<bool> getSoundEnabled() async {
     try {
