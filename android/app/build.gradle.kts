@@ -78,6 +78,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.3.0")
     // Wear OS 워치 연동(Data Layer: MessageClient/WearableListenerService).
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
+    // 경로 점 판정(TrackPointFilter) 단위 테스트 — 안드로이드 의존 없음.
+    testImplementation("junit:junit:4.13.2")
 }
 
 flutter {

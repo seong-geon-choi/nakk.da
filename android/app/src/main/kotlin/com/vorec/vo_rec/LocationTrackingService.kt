@@ -45,7 +45,6 @@ class LocationTrackingService : Service() {
         private val TIER_INTERVAL_MS = longArrayOf(10_000L, 10_000L, 20_000L, 30_000L)
         // 배터리: 위치는 계속 잡되 최대 1분치를 모아 한 번에 전달(그동안 CPU가 잠들 수 있음).
         private const val MAX_BATCH_DELAY_MS = 60_000L
-        private const val MAX_ACCURACY_METERS = 1000f  // 이보다 부정확한 픽스는 제외
         // 정지 감지(배터리 절감): 반경 안에서 이 시간 이상 머물면 저전력 모드로 전환
         private const val STILL_ENTER_MS = 3 * 60 * 1000L   // 3분 이상 정지 시 진입
         // 순항 이상 속도에서 위치가 끊겼을 때(터널) 시간만으로 정지 판정하기까지의 시간.
@@ -64,59 +63,7 @@ class LocationTrackingService : Service() {
         // 체류하면 하나로 합친다(사무실·집 안에서 잠깐 움직여 체류가 쪼개지는 문제).
         private const val STAY_HOLD_MS = 30 * 60 * 1000L
 
-        // ── 속도 적응형 저장(4단계) ────────────────────────────────
-        // 정지·조업은 사용자 설정 거리, 그 이상은 속도 구간별 고정 거리로 저장해 고속
-        // 구간의 과도한 점 생성을 줄인다.
-        //   조업/정지  ( < 2.0 m/s, ~7km/h)  → 사용자 설정(minDistanceMeters)
-        //   저속이동   (2.0~5.6,  ~7–20km/h) → 50m
-        //   순항       (5.6~11,  ~20–40km/h) → 150m
-        //   고속       ( ≥ 11,    ~40km/h+)  → 500m
-        private const val SPEED_FISHING_MAX_MPS = 2.0f   // 조업↔저속이동 경계
-        private const val SPEED_SLOW_MAX_MPS = 5.6f      // 저속이동↔순항 경계
-        private const val SPEED_FAST_MIN_MPS = 11.0f     // 순항↔고속 경계
-        private const val THRESHOLD_SLOW_M = 50f        // 저속이동
-        private const val THRESHOLD_CRUISE_M = 150f      // 순항
-        private const val THRESHOLD_FAST_M = 500f       // 고속
-        private const val SPEED_HYSTERESIS_MPS = 1.0f    // 구간 경계 떨림 방지 여유
-        private const val SPEED_EMA_ALPHA = 0.4f         // 속도 이동평균 가중치
-
-        // ── 변침(코너) 보존 ───────────────────────────────────────
-        // 큰 거리 임계값(이동 구간)에서 급선회가 직선으로 뭉개지지 않도록, 진행
-        // 방향이 크게 꺾이면 거리 미달이라도 해당 지점을 저장해 항로 모양을 지킨다.
-        private const val CORNER_ANGLE_DEG = 30f    // 직전 저장 방위 대비 이만큼 꺾이면 코너
-        private const val CORNER_MIN_MOVE_M = 20f   // 직전 저장점 대비 최소 이동(지터 방지)
-        private const val BEARING_MIN_MOVE_M = 8f   // 이 거리 이상 이동해야 방위 신뢰
-
-        // ── 위치 흔들림(노이즈) 억제 ───────────────────────────────
-        // 실내·지하 등 GPS가 약하면 와이파이·기지국 위치(오차 수십~수백 m)가 서로 다른 지점을
-        // 오가며 '이동'처럼 보인다. 두 위치의 오차 합 × 이 배수보다 덜 움직였으면 흔들림으로 본다
-        // (저장 판정·정지 판정 모두).
-        private const val NOISE_FACTOR = 1.5f
-        // 지하철·실내처럼 GPS 없이 와이파이·기지국으로 잡힌 '거친' 위치(오차가 이보다 큼).
-        // 거친 위치는 역에 설 때만 띄엄띄엄 들어오므로 속도 적응형 간격(150~500m)을 적용하지 않고
-        // 흔들림 기준도 두 오차 중 큰 쪽(1배)으로 낮춰 역 하나 거리 이동이 버려지지 않게 한다.
-        // (정지 판정은 기존 기준 유지, 제자리 흔들림은 되돌아오는 점 제거가 거른다.)
-        private const val COARSE_ACCURACY_M = 60f
-        // 흔들림 기준·정지 반경의 상한. 오차 300~400m 위치가 기준이 되면 다음 역(약 700m+)까지
-        // 흔들림으로 버리거나, 열차 이동을 체류로 잘못 잡으므로 역 간격보다 충분히 작게 묶는다.
-        private const val NOISE_CAP_M = 200f
         private const val DIAG_KEEP_DAYS = 7 // 디버그 진단 기록 보관 일수
-        // 되돌아오는 점(A→B→A) 제거: 새 점이 직전 확정점 근처로 돌아오면 그 사이 점(B)을 버린다.
-        private const val BOUNCE_WINDOW_MS = 2 * 60 * 1000L // B~새 점 사이가 이 시간 안일 때만
-        private const val BOUNCE_RATIO = 0.5f              // A~새 점 거리 < B까지 거리 × 이 비율
-        private const val RUN_MAX = 3                      // 확정을 미루는 연속 거친 점 최대 개수
-        private const val SPIKE_MIN_LEG_M = 30f            // 뾰족한 튄 점: 양쪽 구간이 이보다 길 때만
-        private const val SPIKE_ANGLE_DEG = 30f            // h에서 본 p·c 방향 차이가 이 이하면 되돌아온 것
-        // 거친 위치 무시: 최근 이 시간 안에 GPS(속도값 있는 정확한 위치)를 받았으면 거친 위치는 버린다.
-        // (주행 중 섞여 오는 기지국·와이파이 위치가 경로를 지그재그로 만드는 문제. 지하철 위치는 속도값이 없음)
-        private const val GNSS_GOOD_ACCURACY_M = 25f
-        private const val GNSS_RECENT_MS = 60_000L
-        // 점프 제거: 이 속도(m/s, 약 250km/h)를 넘어야 갈 수 있는 점은 튄 점으로 본다.
-        private const val MAX_PLAUSIBLE_SPEED_MPS = 70f
-        // 상대 점프: 이 속도(m/s, 약 108km/h)를 넘고 건너뛴 경로 속도의 JUMP_SPEED_RATIO배를 넘으면 튄 점
-        // (걷기·저속 중 와이파이 위치가 수십 m 튀었다 GPS로 돌아오는 경우).
-        private const val JUMP_MIN_SPEED_MPS = 30f
-        private const val JUMP_SPEED_RATIO = 5f
 
         fun getQuickLaunchMode(context: Context): String =
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -166,36 +113,25 @@ class LocationTrackingService : Service() {
          *  메인 스레드에서 호출(보류 점도 메인 루퍼에서만 바뀐다). 없으면 null. */
         fun heldPoint(): String? {
             val svc = instance ?: return null
-            val h = svc.heldLocation ?: return null
-            return "${h.latitude},${h.longitude},${svc.timeFmt.format(java.util.Date(h.time))}"
+            val h = svc.filter.latestPending ?: return null
+            return "${h.lat},${h.lng},${svc.timeFmt.format(java.util.Date(h.timeMs))}"
         }
     }
 
     private var fusedClient: FusedLocationProviderClient? = null
-    private var minDistanceMeters: Float = 20f   // 정지·조업 기준 거리(사용자 설정, 기본 20m)
-    private var lastSavedLocation: Location? = null  // 마지막으로 받아들인 점(보류 중인 점 포함)
-    // 되돌아오는 점 제거: 받아들인 점은 다음 점을 볼 때까지 저장을 보류(held)했다가 확정한다.
-    private var heldLocation: Location? = null       // 저장 보류 중인 최신 점
-    // 보류점보다 앞선, 아직 확정하지 않은 거친 점들(거친 점이 연달아 올 때 최대 RUN_MAX개).
-    // 곧이어 정확한 위치가 직전 확정점 근처로 돌아오면 한꺼번에 튄 점으로 버린다(A→B→C→A).
-    private val heldRun = ArrayList<Location>()
-    private var committedLocation: Location? = null  // 마지막으로 저장(확정)된 점
-
-    // 속도 적응형 저장: 직전 픽스(속도 폴백용) + 평활 속도 + 현재 속도 구간(히스테리시스).
-    private var lastFixLocation: Location? = null
-    private var smoothedSpeedMps = 0f
-    private var speedTier = 0  // 0=조업/정지, 1=저속이동, 2=순항, 3=고속
-    // 구간 상향 경계(tier i→i+1 기준 속도). 하향은 각 경계 − 히스테리시스.
-    private val speedBounds = floatArrayOf(
-        SPEED_FISHING_MAX_MPS, SPEED_SLOW_MAX_MPS, SPEED_FAST_MIN_MPS)
-
-    // 변침 보존: 신뢰 가능한 최근 진행 방위 + 마지막 저장 시점의 진행 방위.
-    private var lastTravelBearing: Float? = null
-    private var lastSavedBearing: Float? = null
+    // 경로 점 판정(저장 간격·흔들림·튄 점) — 안드로이드 의존 없는 별도 클래스.
+    private val filter = TrackPointFilter(object : TrackPointFilter.Output {
+        override fun commit(f: Fix) = commitPoint(f)
+        override fun diag(f: Fix, decision: String, threshold: Float, noise: Float, moved: Float) =
+            diagFix(f, decision, threshold, noise, moved)
+        override fun replaced(dropped: Fix, by: Fix) {
+            // 튄 점이 정지 기준점이었으면 새 점으로 옮긴다(체류가 튄 자리에 기록되지 않게).
+            if (anchorLocation != null && anchorLocation === dropped.src) anchorLocation = by.src as? Location
+        }
+    })
 
     // 정지 감지 상태
     private var isStill = false
-    private var lastGnssMs = 0L // 마지막 GPS(속도값 있는 정확한 위치) 수신 시각(elapsedRealtime)
     private var stillUnconfirmed = false // 시간만으로 정지 판정 — 아직 이동 요청 유지 중
     // 걷다가 위치가 끊겨 정지 판정 — 네트워크 위치 확인 중. 승강장에서 기다리는 동안 제자리 위치가 와도
     // 저전력으로 바꾸지 않는다(곧 열차가 출발하면 역을 놓침). STILL_CONFIRM_MS 뒤 저전력.
@@ -227,7 +163,7 @@ class LocationTrackingService : Service() {
     private val stillCheck: Runnable = Runnable {
         val enterIfStill = Runnable {
             if (!isStill && anchorLocation != null) {
-                val need = if (speedTier >= 2) STILL_ENTER_FAST_MS else STILL_ENTER_MS
+                val need = if (filter.speedTier >= 2) STILL_ENTER_FAST_MS else STILL_ENTER_MS
                 val elapsed = SystemClock.elapsedRealtime() - anchorSinceMs
                 if (elapsed >= need) enterStill(confirmed = false)
                 else if (elapsed >= STILL_ENTER_MS) mainHandler.postDelayed(stillCheck, need - elapsed)
@@ -250,24 +186,14 @@ class LocationTrackingService : Service() {
             // 일괄 전달(MAX_BATCH_DELAY_MS)이면 여러 위치가 시간순으로 온다 — 모두 처리.
             for (location in result.locations) onLocation(location)
             // 속도 구간이 바뀌었으면 요청 간격도 바꾼다.
-            if (!isStill && requestedTier != speedTier) requestMoving()
+            if (!isStill && requestedTier != filter.speedTier) requestMoving()
         }
     }
 
     private fun onLocation(location: Location) {
-        // 지나치게 부정확한 네트워크 픽스 제외 (지하에서도 합리적인 점만 기록)
-        if (location.hasAccuracy() && location.accuracy > MAX_ACCURACY_METERS) {
-            diag(location, "drop_accuracy")
-            return
-        }
-        val nowMs = location.elapsedRealtimeNanos / 1_000_000L
-        if (location.hasSpeed() && location.hasAccuracy() && location.accuracy <= GNSS_GOOD_ACCURACY_M) {
-            lastGnssMs = nowMs
-        }
-        if (isCoarse(location) && lastGnssMs > 0L && nowMs - lastGnssMs <= GNSS_RECENT_MS) {
-            diag(location, "skip_coarse_gps")
-            return
-        }
+        val f = location.toFix()
+        // 받자마자 버릴 위치(너무 부정확, GPS 수신 중 섞인 거친 위치)
+        if (!filter.admit(f)) return
         checkPendingStay(location)
         // 체류 중 반경 안의 위치는 흔들림 — 경로에 저장하지 않는다(체류 아이콘이 그 장소를 나타냄).
         // 반경을 벗어나면 아래 정상 처리 후 evaluateStillness에서 체류를 끝낸다.
@@ -284,218 +210,31 @@ class LocationTrackingService : Service() {
                 }
             }
         }
-        // 속도에 따라 저장 거리 임계값을 조정(고속일수록 크게 → 점 수 감소).
-        // (lastFixLocation 갱신 '전에' 호출 — adaptiveThresholdMeters·방위 계산이 직전 픽스를 씀.)
-        // 거친 위치(지하철 역 등)는 속도 구간과 무관하게 사용자 설정 간격으로 저장한다.
-        val coarse = isCoarse(location)
-        val adaptive = adaptiveThresholdMeters(location)
-        val threshold = if (coarse) minDistanceMeters else adaptive
-        val lf = lastFixLocation
-        if (lf != null && lf.distanceTo(location) >= BEARING_MIN_MOVE_M) {
-            lastTravelBearing = lf.bearingTo(location)
-        }
-        lastFixLocation = location
-        val last = lastSavedLocation
-        val movedFromSaved = last?.distanceTo(location) ?: Float.MAX_VALUE
-        // 위치 오차보다 덜 움직였으면 흔들림 — 저장 거리 기준을 넘어도 저장하지 않는다.
-        // 직전 저장점이 거친 위치면 그 오차는 빼고 새(정확한) 위치의 오차만 본다 —
-        // 그래야 튄 거친 점 다음에 제자리로 돌아온 정확한 점이 버려지지 않고 튄 점 제거가 동작한다.
-        val noise = when {
-            coarse -> coarseNoiseMeters(last, location)
-            last != null && isCoarse(last) -> noiseMeters(null, location)
-            else -> noiseMeters(last, location)
-        }
-        val distanceHit = movedFromSaved >= threshold && movedFromSaved >= noise
-        // 변침 보존: 이동 구간(tier≥1)에서 방위가 크게 꺾이면 거리 미달이라도 코너로 저장.
-        val cornerHit = !distanceHit && speedTier >= 1 &&
-            movedFromSaved >= maxOf(CORNER_MIN_MOVE_M, noise) &&
-            lastTravelBearing != null && lastSavedBearing != null &&
-            bearingDiff(lastTravelBearing!!, lastSavedBearing!!) >= CORNER_ANGLE_DEG
-        diag(location, when {
-            distanceHit -> "save"
-            cornerHit -> "save_corner"
-            movedFromSaved < threshold -> "skip_distance"
-            else -> "skip_noise"
-        }, threshold, noise, movedFromSaved)
-        if (distanceHit || cornerHit) acceptPoint(location, threshold)
+        filter.process(f)
         evaluateStillness(location)
     }
 
-    /**
-     * 현재 속도로 저장 거리 임계값을 결정한다. 조업/정지(저속)는 사용자 설정 거리,
-     * 저속은 50m, 순항은 150m, 고속은 500m. 속도는 픽스의 speed(없으면 직전 픽스와의 거리/시간)를
-     * 이동평균으로 평활하고, 구간 경계엔 히스테리시스를 둬 떨림을 막는다.
-     * (lastFixLocation 갱신 '전에' 호출할 것 — 폴백이 직전 픽스를 쓴다.)
-     */
-    private fun adaptiveThresholdMeters(location: Location): Float {
-        val raw = if (isCoarse(location)) {
-            // 거친 위치(지하·실내)는 위치 점프로 속도가 부풀려지므로 속도를 갱신하지 않는다.
-            smoothedSpeedMps
-        } else if (location.hasSpeed()) {
-            location.speed
-        } else {
-            val lf = lastFixLocation
-            if (lf != null && !isCoarse(lf)) {
-                val dt = (location.time - lf.time) / 1000f
-                if (dt > 0.5f) lf.distanceTo(location) / dt else smoothedSpeedMps
-            } else 0f
-        }.coerceAtLeast(0f)
-        smoothedSpeedMps = SPEED_EMA_ALPHA * raw + (1f - SPEED_EMA_ALPHA) * smoothedSpeedMps
-        val v = smoothedSpeedMps
-        val h = SPEED_HYSTERESIS_MPS
-        // 상향: 현재 구간 상단 경계+h 초과 시 올림 / 하향: 하단 경계−h 미만 시 내림(여러 단계 허용).
-        while (speedTier < speedBounds.size && v >= speedBounds[speedTier] + h) speedTier++
-        while (speedTier > 0 && v < speedBounds[speedTier - 1] - h) speedTier--
-        return when (speedTier) {
-            0 -> minDistanceMeters   // 조업/정지: 사용자 설정
-            1 -> THRESHOLD_SLOW_M    // 저속이동: 50m
-            2 -> THRESHOLD_CRUISE_M  // 순항: 150m
-            else -> THRESHOLD_FAST_M // 고속: 500m
-        }
-    }
+    private fun Location.toFix() = Fix(
+        lat = latitude,
+        lng = longitude,
+        acc = if (hasAccuracy()) accuracy else 0f,
+        speed = if (hasSpeed()) speed else null,
+        timeMs = time,
+        src = this,
+    )
 
     /** GPS 없이 와이파이·기지국으로 잡힌 거친 위치인지(지하철 역·실내). */
-    private fun isCoarse(l: Location): Boolean = l.hasAccuracy() && l.accuracy > COARSE_ACCURACY_M
+    private fun isCoarse(l: Location): Boolean = accOf(l) > TrackPointFilter.COARSE_ACCURACY_M
 
-    /** 거친 위치의 흔들림 거리 — 두 오차 중 큰 쪽. 역 사이 이동(약 1km)이 흔들림으로 버려지지 않게. */
-    private fun coarseNoiseMeters(a: Location?, b: Location): Float {
-        fun acc(l: Location?) = if (l != null && l.hasAccuracy()) l.accuracy else 0f
-        // 두 오차의 합 — 두 거친 위치가 각자 오차만큼 반대로 치우치면 이만큼 떨어져 보일 수 있다
-        // (지하철 역에서 거친 위치끼리 140m쯤 뒤로 갔다 오는 지그재그).
-        return minOf(acc(a) + acc(b), NOISE_CAP_M)
-    }
+    /** 두 위치의 오차를 감안한 흔들림 거리(m) — 정지 판정 반경에 쓴다. */
+    private fun noiseMeters(a: Location, b: Location): Float = TrackPointFilter.noise(accOf(a), accOf(b))
 
-    /** 두 위치의 오차를 감안한 흔들림 거리(m) — 이보다 덜 움직였으면 실제 이동으로 보지 않는다. */
-    private fun noiseMeters(a: Location?, b: Location): Float {
-        fun acc(l: Location?) = if (l != null && l.hasAccuracy()) l.accuracy else 0f
-        return minOf(NOISE_FACTOR * (acc(a) + acc(b)), NOISE_CAP_M)
-    }
-
-    /**
-     * 저장 대상이 된 점을 받아들인다. 바로 저장하지 않고 보류했다가, 다음 점이 보류점 이전
-     * 위치(직전 확정점) 근처로 금방 되돌아오면 보류점을 튄 점(A→B→A의 B)으로 보고 버린다.
-     */
-    private fun acceptPoint(c: Location, threshold: Float) {
-        val h0 = heldLocation
-        val p0 = committedLocation
-        // 거친 점이 여러 개 연달아 튀었다가 정확한 위치가 직전 확정점 근처로 돌아온 경우 — 모두 버린다.
-        if (h0 != null && p0 != null && heldRun.isNotEmpty() && !isCoarse(c) && isRunBounce(p0, heldRun + h0, c)) {
-            for (l in heldRun) diag(l, "drop_bounce_run")
-            diag(h0, "drop_bounce_run")
-            heldRun.clear()
-            heldLocation = null
-            lastSavedLocation = p0
-            if (anchorLocation === h0) anchorLocation = c
-            val moved = p0.distanceTo(c)
-            if (moved < threshold || moved < noiseMeters(p0, c)) return
-            heldLocation = c
-            lastSavedLocation = c
-            lastSavedBearing = lastTravelBearing ?: lastSavedBearing
-            return
-        }
-        // 거친 점이 이어지는 중이면 보류점을 바로 확정하지 않고 묶어 둔다(위 판정을 위해).
-        if (h0 != null && isCoarse(h0) && isCoarse(c) && heldRun.size < RUN_MAX - 1 &&
-            c.time - (heldRun.firstOrNull() ?: h0).time <= BOUNCE_WINDOW_MS
-        ) {
-            heldRun.add(h0)
-            heldLocation = c
-            lastSavedLocation = c
-            lastSavedBearing = lastTravelBearing ?: lastSavedBearing
-            return
-        }
-        commitRun()
-        val h = heldLocation
-        val p = committedLocation
-        val superseded = h != null && isSuperseded(h, c)
-        if (h != null && p != null && (superseded || isBounce(p, h, c) || isJump(p, h, c) || isSpike(p, h, c))) {
-            diag(h, if (superseded) "drop_coarse" else "drop_bounce")
-            heldLocation = null
-            lastSavedLocation = p
-            // 튄 점이 정지 기준점이었으면 새 점으로 옮긴다(체류가 튄 자리에 기록되지 않게).
-            if (anchorLocation === h) anchorLocation = c
-            // 튄 점을 버린 뒤 새 점을 직전 확정점 기준으로 다시 판단(대개 제자리라 버려진다).
-            val moved = p.distanceTo(c)
-            if (moved < threshold || moved < noiseMeters(p, c)) return
-        } else if (h != null) {
-            commit(h)
-        }
-        heldLocation = c
-        lastSavedLocation = c
-        lastSavedBearing = lastTravelBearing ?: lastSavedBearing
-    }
-
-    /** 보류점 h가 거친 위치(와이파이·기지국)이고 곧이어 온 정확한 c가 h의 오차 범위 안이면,
-     *  h는 c와 같은 곳을 부정확하게 가리킨 것 — c로 대체(실내 진입 직후 치우친 와이파이 위치).
-     *  지하철처럼 거친 점끼리 멀리 이어지는 경우는 c도 거칠어 해당하지 않는다. */
-    private fun isSuperseded(h: Location, c: Location): Boolean =
-        isCoarse(h) && !isCoarse(c) && c.time - h.time <= BOUNCE_WINDOW_MS &&
-            h.distanceTo(c) <= h.accuracy
-
-    /** p(확정)→h(보류)→c(정확)에서 c가 h에서 p 쪽으로 거의 그대로 되돌아온 위치면(뾰족한 꺾임)
-     *  h는 넘어간 튄 점 — 오래 머문 뒤 첫 GPS가 100m쯤 엉뚱한 쪽으로 찍히는 경우. */
-    private fun isSpike(p: Location, h: Location, c: Location): Boolean {
-        if (isCoarse(c) || c.time - h.time > BOUNCE_WINDOW_MS) return false
-        val ph = p.distanceTo(h)
-        val hc = h.distanceTo(c)
-        if (ph < SPIKE_MIN_LEG_M || hc < SPIKE_MIN_LEG_M || p.distanceTo(c) >= ph) return false
-        return bearingDiff(h.bearingTo(p), h.bearingTo(c)) <= SPIKE_ANGLE_DEG
-    }
-
-    /** p(확정)→거친 점 여러 개→c(정확)에서 c가 p 근처로 돌아왔으면 그 거친 점들은 튄 점. */
-    private fun isRunBounce(p: Location, run: List<Location>, c: Location): Boolean {
-        if (c.time - run.first().time > BOUNCE_WINDOW_MS) return false
-        return p.distanceTo(c) < BOUNCE_RATIO * run.minOf { p.distanceTo(it) }
-    }
-
-    /** 묶어 둔 거친 점들을 확정(튄 점이 아니라고 판단됐을 때). */
-    private fun commitRun() {
-        for (l in heldRun) commit(l)
-        heldRun.clear()
-    }
-
-    /** p(확정)→h(보류)→c(새 점)에서 c가 h 직후 p 근처로 돌아왔으면 h는 튄 점. */
-    private fun isBounce(p: Location, h: Location, c: Location): Boolean {
-        if (c.time - h.time > BOUNCE_WINDOW_MS) return false
-        val back = p.distanceTo(c)
-        return back < BOUNCE_RATIO * minOf(p.distanceTo(h), h.distanceTo(c))
-    }
-
-    /** p(확정)→h(보류)→c(새 점)에서 h→c는 불가능한(또는 p→c보다 훨씬 빠른) 속도인데
-     *  h를 건너뛴 p→c는 가능한 속도면 h는 튄 점. */
-    private fun isJump(p: Location, h: Location, c: Location): Boolean {
-        // 새 점 c가 거친 위치면 속도 판정을 하지 않는다 — 지하철 위치는 시각이 몰려 와서
-        // (역 두 곳이 11초 간격 등) 계산 속도가 터무니없이 커지고, 정확한 h를 잘못 버리기도 한다.
-        if (isCoarse(c)) return false
-        val dtH = (c.time - h.time) / 1000f
-        val dtP = (c.time - p.time) / 1000f
-        if (dtH <= 0f || dtP <= 0f) return false
-        val vHC = h.distanceTo(c) / dtH
-        val vPC = p.distanceTo(c) / dtP
-        if (vPC > MAX_PLAUSIBLE_SPEED_MPS) return false
-        return vHC > MAX_PLAUSIBLE_SPEED_MPS ||
-            (vHC > JUMP_MIN_SPEED_MPS && vHC > JUMP_SPEED_RATIO * vPC)
-    }
-
-    private fun commit(l: Location) {
-        savePoint(l.latitude, l.longitude, l.time)
-        committedLocation = l
-        // 체류 자리를 벗어난 점이 저장됐으면 더 합칠 일이 없으니 보류 중인 체류를 기록한다.
-        val p = pendingStay
-        if (p != null && p.loc.distanceTo(l) > STAY_MERGE_DIST_M + maxOf(accOf(p.loc), accOf(l))) flushPendingStay()
-    }
-
-    /** 보류 중인 점을 확정 저장(정지 진입·기록 종료 시 — 마지막 위치를 잃지 않게). */
-    private fun flushHeld() {
-        commitRun()
-        val h = heldLocation ?: return
-        heldLocation = null
-        commit(h)
-    }
-
-    /** 두 방위(도)의 최소 사잇각(0~180). bearingTo는 −180~180을 반환하므로 360 보정. */
-    private fun bearingDiff(a: Float, b: Float): Float {
-        val d = Math.abs(a - b) % 360f
-        return if (d > 180f) 360f - d else d
+    /** 경로 점 확정 저장. 체류 자리를 벗어난 점이면 보류 중인 체류를 기록한다(더 합칠 일 없음). */
+    private fun commitPoint(f: Fix) {
+        savePoint(f.lat, f.lng, f.timeMs)
+        val p = pendingStay ?: return
+        val l = f.src as? Location ?: return
+        if (p.loc.distanceTo(l) > STAY_MERGE_DIST_M + maxOf(accOf(p.loc), accOf(l))) flushPendingStay()
     }
 
     // 연속 픽스로 정지/이동을 판정하고 모드를 전환한다.
@@ -540,7 +279,7 @@ class LocationTrackingService : Service() {
     private fun enterStill(confirmed: Boolean) {
         if (isStill) return
         isStill = true
-        flushHeld() // 머무는 곳의 마지막 점을 확정
+        filter.flush() // 머무는 곳의 마지막 점을 확정
         mainHandler.removeCallbacks(stillCheck)
         // 체류 시작 = 기준점에 도착한 시각(정지 판정까지 기다린 3분 포함).
         stillStartWallMs = if (anchorSinceWallMs > 0L) anchorSinceWallMs else System.currentTimeMillis()
@@ -560,13 +299,9 @@ class LocationTrackingService : Service() {
         } else flushPendingStay()
         // 탈것(저속이동 이상)으로 오다 멈춘 경우만 확인 대기(지하철 환승). 걷다가 실내에서 멈추면
         // 위치가 안 와서 매번 시간 판정이 되므로, 대기하면 깰 때마다 GPS가 10분 더 켜져 배터리 소모.
-        val wasRiding = speedTier >= 1
-        // 정지 진입 — 속도 구간을 조업(저속)으로 리셋(복귀 시 저속부터 다시 평가).
-        smoothedSpeedMps = 0f
-        speedTier = 0
-        // 방위 상태도 리셋 — 정지 후 복귀 첫 구간을 새 방위로 다시 추적.
-        lastTravelBearing = null
-        lastSavedBearing = null
+        val wasRiding = filter.speedTier >= 1
+        // 정지 진입 — 속도 구간·방위를 리셋(복귀 첫 구간을 새로 평가).
+        filter.resetMotion()
         if (confirmed) requestStillLowPower()
         else {
             // 위치 없이 시간만으로 판정 — 지하(지하철)로 들어간 것일 수 있어 바로 3분 간격으로 늘리지 않는다.
@@ -644,7 +379,7 @@ class LocationTrackingService : Service() {
         if (p.checked) return
         p.checked = true
         val sec = (l.time - p.startMs) / 1000f
-        if (sec <= 0f || p.loc.distanceTo(l) / sec < SPEED_FISHING_MAX_MPS) return
+        if (sec <= 0f || p.loc.distanceTo(l) / sec < TrackPointFilter.SPEED_FISHING_MAX_MPS) return
         if (p.lastFixMs - p.startMs < STILL_ENTER_MS) {
             mainHandler.removeCallbacks(flushPendingStayRunnable)
             pendingStay = null
@@ -665,11 +400,11 @@ class LocationTrackingService : Service() {
     private var requestedTier = -1 // 지금 요청 중인 이동 요청의 속도 구간
 
     private fun movingRequest(): LocationRequest {
-        requestedTier = speedTier
-        val interval = TIER_INTERVAL_MS.getOrElse(speedTier) { UPDATE_INTERVAL_MS }
+        requestedTier = filter.speedTier
+        val interval = TIER_INTERVAL_MS.getOrElse(filter.speedTier) { UPDATE_INTERVAL_MS }
         return LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, interval)
             .setMinUpdateIntervalMillis(FASTEST_INTERVAL_MS)
-            .setMinUpdateDistanceMeters(minDistanceMeters)
+            .setMinUpdateDistanceMeters(filter.minDistanceMeters)
             .setMaxUpdateDelayMillis(MAX_BATCH_DELAY_MS)
             .setWaitForAccurateLocation(false)
             .build()
@@ -765,7 +500,7 @@ class LocationTrackingService : Service() {
         val intervalMeters = if (intent?.hasExtra(EXTRA_INTERVAL) == true) {
             intent.getIntExtra(EXTRA_INTERVAL, 20).also { prefs.edit().putInt(PREFS_INTERVAL_KEY, it).apply() }
         } else prefs.getInt(PREFS_INTERVAL_KEY, 20)
-        minDistanceMeters = intervalMeters.toFloat()
+        filter.minDistanceMeters = intervalMeters.toFloat()
 
         // 이미 기록 중이면(앱을 새로 열 때 다시 시작 명령이 옴) 체류·이동 상태를 유지하고 설정만 반영한다.
         // 초기화하면 진행 중인 체류가 기록되지 않고 사라진다.
@@ -797,7 +532,7 @@ class LocationTrackingService : Service() {
         mainHandler.removeCallbacks(switchToLowPower)
         if (isStill) { try { finalizeStay() } catch (_: Exception) {} }
         try { flushPendingStay() } catch (_: Exception) {}
-        try { flushHeld() } catch (_: Exception) {}
+        try { filter.flush() } catch (_: Exception) {}
         try { fusedClient?.removeLocationUpdates(locationCallback) } catch (_: Exception) {}
         try { significantMotion?.let { sensorManager?.cancelTriggerSensor(motionListener, it) } } catch (_: Exception) {}
         try { unregisterReceiver(dateChangedReceiver) } catch (_: Exception) {}
@@ -821,19 +556,22 @@ class LocationTrackingService : Service() {
     private val diagDir by lazy { getExternalFilesDir("track_diag") }
     private val diagDayFmt = SimpleDateFormat("yyyyMMdd", Locale.US)
 
-    private fun diag(l: Location, decision: String, threshold: Float = 0f, noise: Float = 0f, moved: Float = -1f) {
+    private fun diag(l: Location, decision: String, threshold: Float = 0f, noise: Float = 0f, moved: Float = -1f) =
+        diagFix(l.toFix(), decision, threshold, noise, moved)
+
+    private fun diagFix(f: Fix, decision: String, threshold: Float = 0f, noise: Float = 0f, moved: Float = -1f) {
         if (!diagEnabled) return
         try {
             val dir = diagDir ?: return
-            val f = java.io.File(dir, "track_diag_${diagDayFmt.format(java.util.Date())}.csv")
-            val header = !f.exists()
-            f.appendText(buildString {
+            val file = java.io.File(dir, "track_diag_${diagDayFmt.format(java.util.Date())}.csv")
+            val header = !file.exists()
+            file.appendText(buildString {
                 if (header) append("time,lat,lng,acc,speed,tier,coarse,decision,threshold,noise,moved\n")
-                append(timeFmt.format(java.util.Date(l.time))).append(',')
-                append(l.latitude).append(',').append(l.longitude).append(',')
-                append(if (l.hasAccuracy()) l.accuracy.toInt() else -1).append(',')
-                append(if (l.hasSpeed()) "%.1f".format(Locale.US, l.speed) else "").append(',')
-                append(speedTier).append(',').append(isCoarse(l)).append(',').append(decision).append(',')
+                append(timeFmt.format(java.util.Date(f.timeMs))).append(',')
+                append(f.lat).append(',').append(f.lng).append(',')
+                append(if (f.acc > 0f) f.acc.toInt() else -1).append(',')
+                append(f.speed?.let { "%.1f".format(Locale.US, it) } ?: "").append(',')
+                append(filter.speedTier).append(',').append(f.coarse).append(',').append(decision).append(',')
                 append(threshold.toInt()).append(',').append(noise.toInt()).append(',')
                 append(if (moved == Float.MAX_VALUE || moved < 0f) "" else moved.toInt().toString())
                 append('\n')
