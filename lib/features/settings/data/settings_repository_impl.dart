@@ -46,10 +46,14 @@ class SettingsRepositoryImpl implements SettingsRepository {
   static const _vesselPortsKey = 'vessel_ports';
   static const _vesselPointsKey = 'vessel_points';
   static const _vesselFishTypesKey = 'vessel_fish_types';
-  static const _locationFabRightKey = 'location_fab_right';
-  static const _locationFabBottomKey = 'location_fab_bottom';
-  static const _trackingFabRightKey = 'tracking_fab_right';
-  static const _trackingFabBottomKey = 'tracking_fab_bottom';
+  // 홈 떠 있는 버튼 위치. 카운터를 경로 기록 버튼에서 떼어 각자 옮기게 바꾸면서(v2)
+  // 예전 위치 대신 세 버튼이 세로 일직선인 기본 위치에서 한 번 다시 시작한다.
+  static const _locationFabRightKey = 'location_fab_right_v2';
+  static const _locationFabBottomKey = 'location_fab_bottom_v2';
+  static const _trackingFabRightKey = 'tracking_fab_right_v2';
+  static const _trackingFabBottomKey = 'tracking_fab_bottom_v2';
+  static const _counterFabRightKey = 'counter_fab_right_v2';
+  static const _counterFabBottomKey = 'counter_fab_bottom_v2';
   static const _commuteEnabledKey = 'commute_alarm_enabled';
   static const _commuteRadiusKey = 'commute_radius';
   static const _commuteSoundKey = 'commute_sound_mode';
@@ -176,6 +180,8 @@ class SettingsRepositoryImpl implements SettingsRepository {
     final locationFabBottom = prefs.getDouble(_locationFabBottomKey) ?? 100;
     final trackingFabRight = prefs.getDouble(_trackingFabRightKey) ?? 16;
     final trackingFabBottom = prefs.getDouble(_trackingFabBottomKey) ?? 172;
+    final counterFabRight = prefs.getDouble(_counterFabRightKey) ?? 16;
+    final counterFabBottom = prefs.getDouble(_counterFabBottomKey) ?? 244;
     final commuteAlarmEnabled = prefs.getBool(_commuteEnabledKey) ?? false;
     final commuteRadius = prefs.getInt(_commuteRadiusKey) ?? 700;
     final commuteSoundStr = prefs.getString(_commuteSoundKey);
@@ -244,6 +250,8 @@ class SettingsRepositoryImpl implements SettingsRepository {
       locationFabBottom: locationFabBottom,
       trackingFabRight: trackingFabRight,
       trackingFabBottom: trackingFabBottom,
+      counterFabRight: counterFabRight,
+      counterFabBottom: counterFabBottom,
       commuteAlarmEnabled: commuteAlarmEnabled,
       commuteRadius: commuteRadius,
       commuteSoundMode: commuteSoundMode,
@@ -323,6 +331,8 @@ class SettingsRepositoryImpl implements SettingsRepository {
     await prefs.setDouble(_locationFabBottomKey, settings.locationFabBottom);
     await prefs.setDouble(_trackingFabRightKey, settings.trackingFabRight);
     await prefs.setDouble(_trackingFabBottomKey, settings.trackingFabBottom);
+    await prefs.setDouble(_counterFabRightKey, settings.counterFabRight);
+    await prefs.setDouble(_counterFabBottomKey, settings.counterFabBottom);
     await prefs.setBool(_commuteEnabledKey, settings.commuteAlarmEnabled);
     await prefs.setInt(_commuteRadiusKey, settings.commuteRadius);
     await prefs.setString(_commuteSoundKey, settings.commuteSoundMode.name);

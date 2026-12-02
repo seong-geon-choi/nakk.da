@@ -1049,9 +1049,7 @@ class _TrackingFabState extends ConsumerState<_TrackingFab>
           //   _buildMarkButton(context),
           //   const SizedBox(height: 10),
           // ],
-          // 조과 기록 세션 토글(경로 기록 버튼 바로 위, 동일 형태). 로직은 별도 위젯.
-          const _CatchLogButton(),
-          const SizedBox(height: 10),
+          // (카운터 버튼은 따로 옮길 수 있도록 별도 위젯으로 분리 — _CatchLogButton)
           GestureDetector(
             onTap: _onTap,
             onPanUpdate: (details) {
@@ -1172,7 +1170,7 @@ class _TrackingFabState extends ConsumerState<_TrackingFab>
   // }
 }
 
-// ── 조과 기록 세션 토글 버튼 (경로 기록 버튼과 동일 형태, 바로 위 배치) ──
+// ── 조과 기록 세션 토글 버튼 (경로 기록 버튼과 동일 형태, 따로 끌어서 옮김) ──
 
 class _CatchLogButton extends ConsumerStatefulWidget {
   const _CatchLogButton();
@@ -1183,10 +1181,25 @@ class _CatchLogButton extends ConsumerStatefulWidget {
 
 class _CatchLogButtonState extends ConsumerState<_CatchLogButton>
     with WidgetsBindingObserver {
+  double _right = 16;
+  double _bottom = 244;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _loadPosition();
+  }
+
+  Future<void> _loadPosition() async {
+    try {
+      final s = await ref.read(settingsProvider.future);
+      if (!mounted) return;
+      setState(() {
+        _right = s.counterFabRight;
+        _bottom = s.counterFabBottom;
+      });
+    } catch (_) {/* 설정 로드 실패 시 기본 위치 유지 */}
   }
 
   @override
@@ -1257,8 +1270,23 @@ class _CatchLogButtonState extends ConsumerState<_CatchLogButton>
   @override
   Widget build(BuildContext context) {
     final base = Colors.orange.shade700;
-    return GestureDetector(
+    final mq = MediaQuery.of(context);
+    return Positioned(
+      right: _right.clamp(0.0, mq.size.width - 64.0),
+      bottom: _bottom.clamp(0.0, mq.size.height - 200.0),
+      child: GestureDetector(
       onTap: _onTap,
+      onPanUpdate: (details) {
+        setState(() {
+          _right -= details.delta.dx;
+          _bottom -= details.delta.dy;
+        });
+      },
+      onPanEnd: (_) {
+        ref
+            .read(settingsProvider.notifier)
+            .updateCounterFabPosition(_right, _bottom);
+      },
       child: Container(
         width: 60,
         height: 60,
@@ -1295,6 +1323,7 @@ class _CatchLogButtonState extends ConsumerState<_CatchLogButton>
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -1896,6 +1925,8 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
                 if (showLocationButton) _LocationFab(onTap: _onLocationTap),
                 if (settingsAsync.valueOrNull?.showTrackingButton ?? true)
                   const _TrackingFab(),
+                // 카운터는 경로 기록 버튼 표시 여부와 상관없이 항상(따로 끌어서 옮김).
+                const _CatchLogButton(),
               ],
             ),
           ),

@@ -658,7 +658,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
               const LocationSettings(accuracy: LocationAccuracy.low));
       if (!mounted) return;
       final here = LatLng(pos.latitude, pos.longitude);
-      _mapController.move(here, 15);
+      // 보던 배율은 그대로 두고 위치만 옮긴다.
+      _mapController.move(here, _mapController.camera.zoom);
       _showToastMessage('현재 위치로 이동했습니다');
       _showCurrentLocPulse(here);
     } catch (_) {
@@ -2050,10 +2051,24 @@ class _MapScreenState extends ConsumerState<MapScreen>
           ],
         ),
         actions: [
+          // 지도 전환(표준→위성→해양 순환). 비표준일 때 강조색. (날짜 선택은 날짜를 누름)
           IconButton(
-            icon: const Icon(Icons.calendar_today_outlined),
-            tooltip: '날짜 선택',
-            onPressed: _pickDate,
+            icon: Icon(
+              _baseMap == 1
+                  ? Icons.satellite_alt
+                  : _baseMap == 2
+                      ? Icons.waves
+                      : Icons.map,
+              color: _baseMap == 0
+                  ? null
+                  : Theme.of(context).colorScheme.primary,
+            ),
+            tooltip: '지도 종류',
+            onPressed: () {
+              setState(() => _baseMap = (_baseMap + 1) % 3);
+              _saveBaseMap();
+              _showToastMessage('지도: ${_baseMapNames[_baseMap]}');
+            },
           ),
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -2809,6 +2824,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 ),
               ),
             ),
+          // 현재 위치로 이동(좌상단). 시간대 필터 바가 열려 있으면 그 자리를 쓰므로 숨긴다.
+          if (!(_showTimeFilter && dataRange != null))
+            Positioned(
+              top: 8,
+              left: 8,
+              child: Material(
+                elevation: 3,
+                shape: const CircleBorder(),
+                color: Theme.of(context).colorScheme.surface,
+                child: IconButton(
+                  icon: const Icon(Icons.my_location),
+                  tooltip: '현재 위치로',
+                  onPressed: _moveToCurrentLocation,
+                ),
+              ),
+            ),
           // 우측 세로 툴바. 가로는 화면 우측 가장자리에 고정(세이프에어리어 반영).
           // 핸들을 끌면 세로 위치만 이동하고 저장·재사용. 미측정 첫 프레임은 화면 크기로 근사.
           Positioned(
@@ -2875,24 +2906,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       ),
                       _divider(),
                     ],
-                    _toolBtn(Icons.my_location, null, _moveToCurrentLocation),
-                    // 지도 전환(표준→위성→해양 순환). 비표준일 때 강조색.
-                    _toolBtn(
-                      _baseMap == 1
-                          ? Icons.satellite_alt
-                          : _baseMap == 2
-                              ? Icons.waves
-                              : Icons.map,
-                      _baseMap == 0
-                          ? null
-                          : Theme.of(context).colorScheme.primary,
-                      () {
-                        setState(() => _baseMap = (_baseMap + 1) % 3);
-                        _saveBaseMap();
-                        _showToastMessage('지도: ${_baseMapNames[_baseMap]}');
-                      },
-                    ),
-                    _divider(),
+                    // (현재 위치는 지도 좌상단, 지도 종류는 상단 바로 옮김)
                     // ── 마커 표시(종류별 켜기) ─────────────────
                     _toolBtn(
                       onLongPress: _openFavCategorySheet,
@@ -3077,7 +3091,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 'https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}',
             tileProvider: _OceanMaskTileProvider(),
             userAgentPackageName: 'com.sgchoisg.nakkda',
-            maxNativeZoom: 13,
+            // 한국 연안은 확대 10까지만 수심 데이터가 있고 11부터는 '데이터 없음' 타일이라
+            // (투명 처리되어 위성만 보임) 10까지 받고 그 이상은 늘려서 보여준다.
+            maxNativeZoom: 10,
           ),
           if (_hasVworld) _vworldHybridLayer(),
         ];

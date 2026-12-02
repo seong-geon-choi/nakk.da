@@ -578,6 +578,8 @@ class AppSettings {
   final double locationFabBottom; // 홈 '환경 추가' FAB 위치 (bottom)
   final double trackingFabRight;  // 홈 트래킹 FAB 위치 (right)
   final double trackingFabBottom; // 홈 트래킹 FAB 위치 (bottom)
+  final double counterFabRight;   // 홈 카운터 FAB 위치 (right)
+  final double counterFabBottom;  // 홈 카운터 FAB 위치 (bottom)
   // ── 지하철 출퇴근 알림 ──────────────────────────────
   final bool commuteAlarmEnabled;
   final int commuteRadius; // 반경(m), 50~2000, 기본 700
@@ -667,6 +669,9 @@ class AppSettings {
     this.locationFabBottom = 100,
     this.trackingFabRight = 16,
     this.trackingFabBottom = 172,
+    // 기본은 세 버튼(현장 정보 100 · 경로 기록 172 · 카운터 244)이 오른쪽에 세로 일직선.
+    this.counterFabRight = 16,
+    this.counterFabBottom = 244,
     this.commuteAlarmEnabled = false,
     this.commuteRadius = 700,
     this.commuteSoundMode = CommuteSoundMode.systemDefault,
@@ -747,6 +752,8 @@ class AppSettings {
     double? locationFabBottom,
     double? trackingFabRight,
     double? trackingFabBottom,
+    double? counterFabRight,
+    double? counterFabBottom,
     bool? commuteAlarmEnabled,
     int? commuteRadius,
     CommuteSoundMode? commuteSoundMode,
@@ -809,6 +816,8 @@ class AppSettings {
       locationFabBottom: locationFabBottom ?? this.locationFabBottom,
       trackingFabRight: trackingFabRight ?? this.trackingFabRight,
       trackingFabBottom: trackingFabBottom ?? this.trackingFabBottom,
+      counterFabRight: counterFabRight ?? this.counterFabRight,
+      counterFabBottom: counterFabBottom ?? this.counterFabBottom,
       commuteAlarmEnabled: commuteAlarmEnabled ?? this.commuteAlarmEnabled,
       commuteRadius: commuteRadius ?? this.commuteRadius,
       commuteSoundMode: commuteSoundMode ?? this.commuteSoundMode,
