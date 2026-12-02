@@ -561,6 +561,8 @@ class MainActivity : FlutterActivity() {
                     }
                     // 모아 둔 위치를 즉시 받아 저장(지도 진입·현재 위치 확인 시).
                     "flushTracking" -> LocationTrackingService.flush { result.success(null) }
+                    // 저장 보류 중인 최신 점(지도에 경로 끝을 바로 그리기 위한 표시 전용).
+                    "getHeldTrackPoint" -> result.success(LocationTrackingService.heldPoint())
                     "isTracking" -> {
                         val active = getSharedPreferences(
                             LocationTrackingService.PREFS_NAME, Context.MODE_PRIVATE

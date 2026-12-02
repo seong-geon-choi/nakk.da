@@ -115,6 +115,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _catchSub?.cancel();
     _noGpsTimer?.cancel();
     _currentLocTimer?.cancel();
+    _trackRefreshTimer?.cancel();
     _pulseCtrl.dispose();
     super.dispose();
   }
@@ -128,6 +129,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _loadFromToday();
     _loadTrackPoints();
     _loadPanelPositions();
+    // 지도를 켜 둔 동안에도 경로가 늘어나도록 주기적으로 모아 둔 위치를 받아 갱신.
+    _trackRefreshTimer = Timer.periodic(_kTrackRefresh, (_) => _autoRefreshTrack());
     // 알림 +1·블루투스 리모컨으로 집계가 바뀌면(네이티브) 지도/차트 즉시 갱신.
     _catchSub = CatchEventsService.instance.onCountsChanged
         .listen((_) => _onCatchCountsChanged());
@@ -137,9 +140,37 @@ class _MapScreenState extends ConsumerState<MapScreen>
     });
   }
 
+  static const _kTrackRefresh = Duration(seconds: 30);
+  Timer? _trackRefreshTimer;
+  bool _trackRefreshing = false;
+  bool _appResumed = true;
+
+  /// 오늘 경로를 보고 있고 경로 기록 중일 때만, 보던 화면은 그대로 두고 경로를 다시 읽는다.
+  Future<void> _autoRefreshTrack() async {
+    if (!mounted || !_appResumed || _trackRefreshing) return;
+    if (!_isToday(_trackDate())) return;
+    if (!await TrackingService().isTracking()) return;
+    _trackRefreshing = true;
+    try {
+      await _loadTrackPoints(fit: false);
+    } finally {
+      _trackRefreshing = false;
+    }
+  }
+
+  /// 지금 지도에 표시 중인 날짜(달력으로 바꾼 날짜 포함). 지도를 연 날짜가 아니다 —
+  /// 그걸 쓰면 다른 날짜를 보는 중에 오늘 경로가 덮어 그려진다.
+  DateTime _trackDate() => _loadedDate;
+
+  static bool _isToday(DateTime d) {
+    final n = DateTime.now();
+    return d.year == n.year && d.month == n.month && d.day == n.day;
+  }
+
   // 화면 꺼진 동안(백그라운드) 눌린 분은 복귀(resume) 시 반영.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.resumed) {
       _onCatchCountsChanged();
       // 돌아왔을 때도 모아 둔 위치를 받아 최신 경로 반영(보던 화면 위치는 유지).
@@ -295,11 +326,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final settings = await ref.read(settingsProvider.future);
     if (settings.savePath.isEmpty) return;
 
-    final fp = widget.filePath;
-    final currentDate = fp != null
-        ? (FileNameParser.parseDate(fp.split('/').last.split('\\').last) ??
-            DateTime.now())
-        : DateTime.now();
+    final currentDate = _trackDate();
 
     // 모아 둔(일괄 전달 대기) 위치를 먼저 받아 최신 경로까지 반영.
     await TrackingService().flushTracking();
@@ -335,9 +362,25 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // 현재 날짜의 트래킹 포인트 로드
     final repo = ref.read(memoRepositoryProvider);
     final dayFile = await repo.loadDayFile(currentDate, settings.savePath);
+    // 튄 점 판정으로 저장 보류 중인 최신 점은 표시에만 덧붙인다(경로 끝이 한 점 늦지 않게).
+    final held = _isToday(currentDate)
+        ? await TrackingService().getHeldTrackPoint()
+        : null;
+    // 읽는 사이 사용자가 다른 날짜로 바꿨으면 이 결과는 버린다(다른 날 경로가 섞이지 않게).
+    final shown = _trackDate();
+    if (shown.year != currentDate.year ||
+        shown.month != currentDate.month ||
+        shown.day != currentDate.day) {
+      return;
+    }
     if (mounted) {
-      final pts = dayFile?.trackPoints ?? [];
+      final pts = [...?dayFile?.trackPoints];
       pts.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      if (held != null &&
+          _isToday(held.timestamp) &&
+          (pts.isEmpty || held.timestamp.isAfter(pts.last.timestamp))) {
+        pts.add(held);
+      }
       setState(() {
         _trackPoints = pts;
         _stayPoints = dayFile?.stayPoints ?? [];
@@ -479,19 +522,38 @@ class _MapScreenState extends ConsumerState<MapScreen>
       ),
     );
     if (picked == null || !mounted) return;
+    await _showDate(picked);
+  }
 
+  // 날짜 이동 요청 순번 — 빠르게 여러 번 누르면 마지막 요청 결과만 반영한다.
+  int _dateSeq = 0;
+  DateTime? _targetDate; // 읽는 중인 날짜(연속 < > 누름의 기준)
+
+  /// 지도를 [date]의 메모·경로로 바꾼다.
+  Future<void> _showDate(DateTime date) async {
+    final seq = ++_dateSeq;
+    _targetDate = date;
+    final settings = await ref.read(settingsProvider.future);
     final repo = ref.read(memoRepositoryProvider);
-    final dayFile = await repo.loadDayFile(picked, settings.savePath);
-    _applyBlocks(dayFile?.blocks ?? [], picked);
-    if (mounted) {
-      final pts = dayFile?.trackPoints ?? [];
-      pts.sort((a, b) => a.timestamp.compareTo(b.timestamp));
-      final stays = dayFile?.stayPoints ?? [];
-      setState(() {
-        _trackPoints = pts;
-        _stayPoints = stays;
-      });
-    }
+    final dayFile = await repo.loadDayFile(date, settings.savePath);
+    if (!mounted || seq != _dateSeq) return;
+    _targetDate = null;
+    _applyBlocks(dayFile?.blocks ?? [], date);
+    final pts = dayFile?.trackPoints ?? [];
+    pts.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    final stays = dayFile?.stayPoints ?? [];
+    setState(() {
+      _trackPoints = pts;
+      _stayPoints = stays;
+    });
+  }
+
+  /// 이전날(-1)·다음날(+1)로 이동. 오늘 이후로는 가지 않는다.
+  void _shiftDay(int delta) {
+    final base = _targetDate ?? _loadedDate;
+    final next = DateTime(base.year, base.month, base.day + delta);
+    if (next.isAfter(DateTime.now())) return;
+    _showDate(next);
   }
 
   CameraFit? _cameraFit() {
@@ -1959,7 +2021,34 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final lineNodeCount = lineNodes.length; // 연결 가능한 보이는 노드 수
     return Scaffold(
       appBar: AppBar(
-        title: Text(DateFormatter.toDateString(_loadedDate)),
+        titleSpacing: 0,
+        // < 날짜 > : 화살표로 이전날·다음날, 날짜를 누르면 달력.
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              icon: const Icon(Icons.chevron_left),
+              tooltip: '이전날',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _shiftDay(-1),
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: _pickDate,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                child: Text(DateFormatter.toDateString(_loadedDate)),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.chevron_right),
+              tooltip: '다음날',
+              visualDensity: VisualDensity.compact,
+              // 오늘이면 다음날로 갈 수 없다.
+              onPressed: _isToday(_loadedDate) ? null : () => _shiftDay(1),
+            ),
+          ],
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.calendar_today_outlined),

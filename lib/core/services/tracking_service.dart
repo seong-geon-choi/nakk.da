@@ -69,6 +69,16 @@ class TrackingService {
     } catch (_) {}
   }
 
+  /// 튄 점 판정 때문에 아직 저장을 보류 중인 최신 점(표시 전용, 저장하지 않음). 없으면 null.
+  Future<TrackPoint?> getHeldTrackPoint() async {
+    try {
+      final s = await _channel.invokeMethod<String>('getHeldTrackPoint');
+      return s == null ? null : TrackPoint.fromString(s);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<bool> isTracking() async {
     try {
       return await _channel.invokeMethod<bool>('isTracking') ?? false;
