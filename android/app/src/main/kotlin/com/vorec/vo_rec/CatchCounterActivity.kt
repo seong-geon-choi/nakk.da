@@ -102,19 +102,20 @@ class CatchCounterActivity : Activity() {
     }
 
     /**
-     * 앱의 다른 화면(Flutter showAppToast)과 같은 모양의 토스트: 반투명 검정 알약, 흰 글씨 13sp,
-     * 위쪽 제목 줄 아래(상태 표시줄 + 56 + 16dp), 0.3초 페이드, 1.8초 표시. 시스템 토스트(앱 아이콘 말풍선) 대신.
+     * 앱의 다른 화면(Flutter showAppToast)과 같은 모양의 토스트(색만 밝게): 밝은 알약, 진한 글씨 13sp,
+     * 위치는 어종 이름과 겹치지 않게(가로: 제목 줄 가운데, 세로: 제목 줄 바로 아래), 0.3초 페이드, 1.8초 표시. 시스템 토스트 대신.
      */
     private fun showAppToast(message: String) {
         val host = toastHost ?: return
         toastView?.let { host.removeView(it) }
         val tv = TextView(this).apply {
             text = message
-            setTextColor(Color.WHITE)
+            // 카운터 화면은 배경이 어두워 검정 토스트가 묻힌다 → 밝은 바탕·진한 글씨로 눈에 띄게.
+            setTextColor(Color.parseColor("#0B1119"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(8), dp(16), dp(8))
-            background = roundRect("#CC000000", dp(20))
+            background = roundRect("#C0ECEFF1", dp(20)) // 밝은 회색 75% — 너무 하얗지 않게 배경이 살짝 비침
             alpha = 0f
             elevation = dp(6).toFloat()
         }
@@ -122,9 +123,16 @@ class CatchCounterActivity : Activity() {
         host.post {
             val top = ViewCompat.getRootWindowInsets(host)
                 ?.getInsets(WindowInsetsCompat.Type.systemBars())?.top ?: 0
+            // 어종 이름과 겹치지 않게: 가로는 제목 줄(위 여백 16 + 높이 42) 가운데 빈 곳에 세로 가운데로,
+            // 세로는 폭이 좁아 제목 글자와 겹치므로 제목 줄 바로 아래(4dp 띄움)에 둔다.
+            val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            tv.measure(View.MeasureSpec.makeMeasureSpec(host.width, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            val margin = if (landscape) top + dp(16) + (dp(42) - tv.measuredHeight) / 2
+                else top + dp(16 + 42 + 4)
             host.addView(tv, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = top + dp(56 + 16) })
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = margin.coerceAtLeast(top) })
             tv.animate().alpha(1f).setDuration(300).start()
             tv.postDelayed({
                 tv.animate().alpha(0f).setDuration(300).withEndAction {
