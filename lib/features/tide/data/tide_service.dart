@@ -225,7 +225,8 @@ class TideService {
       final uri = Uri.parse(_tideApiBase).replace(queryParameters: {
         'serviceKey': apiKey,
         'obsCode': stationCode,
-        'date': dateStr,
+        // 공식 명세의 날짜 파라미터는 reqDate. 'date'는 서버가 무시해 항상 오늘 값이 왔다.
+        'reqDate': dateStr,
         'numOfRows': '10',
         'pageNo': '1',
         'type': 'json',
