@@ -475,7 +475,13 @@ class MdSerializer {
 
     final start = starts[index];
     final end = index + 1 < starts.length ? starts[index + 1] : lines.length;
-    final result = [...lines.sublist(0, start), ...lines.sublist(end)];
+    // 지울 범위 안에 섞여 있는 이동경로·체류 숨김 줄은 그 항목 것이 아니다(경로 기록이 덧붙인 것) —
+    // 함께 지우면 그 시간대 경로가 사라지므로 남긴다.
+    final keep = lines.sublist(start, end).where((l) {
+      final t = l.trim();
+      return t.startsWith('[//]: # (track:') || t.startsWith('[//]: # (stay:');
+    });
+    final result = [...lines.sublist(0, start), ...keep, ...lines.sublist(end)];
     return result.join('\n');
   }
 

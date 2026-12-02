@@ -598,11 +598,24 @@ class CatchLogService : Service() {
             val lines = segs[i].lines().toMutableList()
             val at = lines.indexOfFirst(match)
             if (at >= 0) lines.removeAt(at)
-            val hasContent = lines.any { l ->
-                val t = l.trim()
-                t.isNotEmpty() && !t.startsWith("### ")
+            if (hasUserContent(lines)) segs[i] = lines.joinToString("\n")
+            else {
+                segs[i - 1] = withHiddenLines(segs[i - 1], lines)
+                segs.removeAt(i)
             }
-            if (hasContent) segs[i] = lines.joinToString("\n") else segs.removeAt(i)
+        }
+
+        /** 헤더·숨김 주석(이동경로·체류 등 경로 기록이 덧붙인 줄)을 뺀 사용자 내용이 있는지. */
+        private fun hasUserContent(lines: List<String>): Boolean = lines.any { l ->
+            val t = l.trim()
+            t.isNotEmpty() && !t.startsWith("### ") && !t.startsWith("[//]: #")
+        }
+
+        /** 항목을 통째로 지울 때 그 안의 숨김 주석 줄(경로 기록)은 앞 항목 끝으로 옮겨 보존한다. */
+        private fun withHiddenLines(prev: String, lines: List<String>): String {
+            val hidden = lines.filter { it.trim().startsWith("[//]: #") }
+            if (hidden.isEmpty()) return prev
+            return prev.trimEnd('\n') + "\n" + hidden.joinToString("\n") + "\n"
         }
 
         /** 어종 무관: 그날 파일에서 가장 최근 조과 항목 1건(🎣 포함 블록) 제거. */
@@ -635,11 +648,8 @@ class CatchLogService : Service() {
                     continue
                 }
                 val kept = seg.lines().filterNot { it.trim().startsWith("- 🎣 ") }
-                val hasContent = kept.any { l ->
-                    val t = l.trim()
-                    t.isNotEmpty() && !t.startsWith("### ")
-                }
-                if (hasContent) out.add(kept.joinToString("\n"))
+                if (hasUserContent(kept)) out.add(kept.joinToString("\n"))
+                else out[out.size - 1] = withHiddenLines(out.last(), kept)
             }
             if (out != segs) writeMd(context, out.joinToString("\n---\n"))
             // 조과를 모두 지웠으니 오늘의 조과 요약·카운터 캡처도 함께 정리.

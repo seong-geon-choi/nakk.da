@@ -371,4 +371,24 @@ void main() {
       expect(parsed[1].marked, isFalse);
     });
   });
+
+  group('MdSerializer 항목 삭제', () {
+    test('removeBlockAt: 항목 아래 덧붙은 이동경로·체류 줄은 남긴다', () {
+      const content = '# 2026-12-02\n'
+          '\n---\n\n'
+          '### 2026-12-02 08:17:19 | 🛰 37.5026, 127.1284\n'
+          '- 🐟 갑오징어\n'
+          '[//]: # (track:2026-12-02 08:15:14 | 🛰 37.5021, 127.1279)\n'
+          '[//]: # (stay:2026-12-02 08:14:59 ~ 2026-12-02 08:18:14 | 🛰 37.5021, 127.1279)\n'
+          '\n---\n\n'
+          '### 2026-12-02 09:00:00\n'
+          '다음 메모\n';
+      final out = MdSerializer.removeBlockAt(content, 0);
+      expect(out.contains('08:17:19'), isFalse);
+      expect(out.contains('갑오징어'), isFalse);
+      expect(MdSerializer.parseTrackPoints(out).length, 1);
+      expect(MdSerializer.parseStayPoints(out).length, 1);
+      expect(out.contains('다음 메모'), isTrue);
+    });
+  });
 }
