@@ -390,7 +390,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             ListTile(
               leading: const Icon(Icons.settings_remote_outlined),
               title: const Text('블루투스 버튼 연동'),
-              subtitle: const Text('이어폰·리모컨 버튼으로 카운트 올리기/내리기'),
+              // 워치와 함께 쓸 때의 동작(상세 화면에서 선택)을 부제목에 보여 줘
+              // '켰는데 워치 앱 연결 중엔 이어폰 버튼이 안 된다'는 혼동을 막는다.
+              subtitle: Text(_btEnabled && _mediaOffWithWatch
+                  ? '이어폰·리모컨 버튼으로 카운트 올리기/내리기 · 낚.다 워치 앱 연결 중엔 쉼'
+                  : '이어폰·리모컨 버튼으로 카운트 올리기/내리기'),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -414,20 +418,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                 ));
                 _loadToggleStates();
               },
-            ),
-            SwitchListTile(
-              contentPadding: _kNoChevronPadding,
-              secondary: const Icon(Icons.watch_outlined),
-              title: const Text('워치 앱 사용 중엔 버튼 연동 끄기'),
-              subtitle: const Text(
-                  '낚.다 워치 앱이 연결되면 블루투스 버튼 연동을 잠시 꺼서 워치에 음악 조작 화면이 뜨지 않게 합니다'),
-              value: _mediaOffWithWatch,
-              onChanged: _btEnabled
-                  ? (v) async {
-                      await BtRemoteService.setMediaOffWithWatch(v);
-                      if (mounted) setState(() => _mediaOffWithWatch = v);
-                    }
-                  : null,
             ),
             ListTile(
               leading: const Icon(Icons.record_voice_over_outlined),
@@ -1979,6 +1969,8 @@ class _RemoteKeyMappingScreen extends StatefulWidget {
 
 class _RemoteKeyMappingScreenState extends State<_RemoteKeyMappingScreen> {
   Map<String, int> _map = {};
+  // 워치와 함께 쓸 때: true=낚.다 워치 앱이 연결되면 쉬기(권장), false=계속 켜 두기.
+  bool _mediaOffWithWatch = true;
 
   @override
   void initState() {
@@ -1988,9 +1980,11 @@ class _RemoteKeyMappingScreenState extends State<_RemoteKeyMappingScreen> {
 
   Future<void> _load() async {
     final m = await BtRemoteService.getKeyMap();
+    final mediaOff = await BtRemoteService.getMediaOffWithWatch();
     if (mounted) {
       setState(() {
         _map = m;
+        _mediaOffWithWatch = mediaOff;
       });
     }
   }
@@ -2138,6 +2132,9 @@ class _RemoteKeyMappingScreenState extends State<_RemoteKeyMappingScreen> {
               ),
             )
           : ListView(
+              // 맨 아래 '워치와 함께 쓸 때'가 하단 내비게이션 바에 가리지 않게.
+              padding: EdgeInsets.only(
+                  bottom: MediaQuery.of(context).padding.bottom + 16),
               children: [
                 const Padding(
                   padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -2166,6 +2163,40 @@ class _RemoteKeyMappingScreenState extends State<_RemoteKeyMappingScreen> {
                           fontSize: 15, fontWeight: FontWeight.bold)),
                 ),
                 _actionRow('rem:last', '⤺', hint: '최근 1개 삭제(어종 무관)'),
+                const Divider(height: 1),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
+                  child: Text('워치와 함께 쓸 때',
+                      style: TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.bold)),
+                ),
+                // 버튼 연동은 휴대폰을 '음악 재생 중'으로 보이게 해서, 워치에 음악 조작 화면이 뜬다.
+                RadioGroup<bool>(
+                  groupValue: _mediaOffWithWatch,
+                  onChanged: (v) async {
+                    if (v == null) return;
+                    setState(() => _mediaOffWithWatch = v);
+                    await BtRemoteService.setMediaOffWithWatch(v);
+                  },
+                  child: const Column(
+                    children: [
+                      RadioListTile<bool>(
+                        title: Text('낚.다 워치 앱이 연결되면 쉬기 (권장)'),
+                        subtitle: Text(
+                            '워치에 음악 조작 화면이 뜨지 않고 배터리를 아낍니다. '
+                            '카운트는 낚.다 워치 앱으로 하세요'),
+                        value: true,
+                      ),
+                      RadioListTile<bool>(
+                        title: Text('계속 켜 두기'),
+                        subtitle: Text(
+                            '워치를 찬 채로 이어폰 버튼도 쓸 수 있지만, 워치에 음악 조작 화면이 떠서 '
+                            '낚.다 워치 카운터를 가리고 배터리를 더 씁니다'),
+                        value: false,
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
     );
