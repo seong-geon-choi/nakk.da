@@ -28,7 +28,6 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -92,17 +91,48 @@ class CatchCounterActivity : Activity() {
      */
     private fun maybeNotifyWatchAvailable() {
         val watch = prefs().getBoolean(PREFS_WATCH_SEEN, false)
-        Toast.makeText(
-            this,
+        showAppToast(
             if (watch) "← 좌우로 쓸어 숫자판 바꾸기 →\n⌚ 워치에서도 카운터 사용 가능"
-            else "← 좌우로 쓸어 숫자판 바꾸기 →",
-            Toast.LENGTH_SHORT,
-        ).show()
+            else "← 좌우로 쓸어 숫자판 바꾸기 →")
         try {
             Wearable.getNodeClient(this).connectedNodes.addOnSuccessListener { nodes ->
                 prefs().edit().putBoolean(PREFS_WATCH_SEEN, nodes.isNotEmpty()).apply()
             }
         } catch (_: Exception) {}
+    }
+
+    /**
+     * 앱의 다른 화면(Flutter showAppToast)과 같은 모양의 토스트: 반투명 검정 알약, 흰 글씨 13sp,
+     * 위쪽 제목 줄 아래(상태 표시줄 + 56 + 16dp), 0.3초 페이드, 1.8초 표시. 시스템 토스트(앱 아이콘 말풍선) 대신.
+     */
+    private fun showAppToast(message: String) {
+        val host = toastHost ?: return
+        toastView?.let { host.removeView(it) }
+        val tv = TextView(this).apply {
+            text = message
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            background = roundRect("#CC000000", dp(20))
+            alpha = 0f
+            elevation = dp(6).toFloat()
+        }
+        toastView = tv
+        host.post {
+            val top = ViewCompat.getRootWindowInsets(host)
+                ?.getInsets(WindowInsetsCompat.Type.systemBars())?.top ?: 0
+            host.addView(tv, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = top + dp(56 + 16) })
+            tv.animate().alpha(1f).setDuration(300).start()
+            tv.postDelayed({
+                tv.animate().alpha(0f).setDuration(300).withEndAction {
+                    if (toastView === tv) toastView = null
+                    host.removeView(tv)
+                }.start()
+            }, 1800)
+        }
     }
 
     // 화면 버튼으로 보냈으나 아직 파일에 반영되는 중인 ± 연산 수.
@@ -116,8 +146,13 @@ class CatchCounterActivity : Activity() {
     private val undoHandler = Handler(Looper.getMainLooper())
     private val flushRunnable = Runnable { flushRemoves() }
     private var undoView: View? = null
+    // 토스트를 띄울 화면 최상위 틀과 지금 떠 있는 토스트.
+    private var toastHost: FrameLayout? = null
+    private var toastView: View? = null
     // 카운터별 숫자판 뷰 — 되돌리기 버튼을 두 숫자판 사이 가운데에 놓는 데 쓴다.
     private val dialViews = ArrayList<View>()
+    // 세로 화면의 카운터 묶음(이름·숫자판·버튼) — 되돌리기를 위·아래 카운터 사이 빈 곳에 놓는 데 쓴다.
+    private val unitViews = ArrayList<View>()
 
     // 집계 변경 브로드캐스트(서비스 발신). 서비스는 ADD/REMOVE 1건당 정확히 1번 보낸다.
     // 우리 연산이 전부 파일에 반영된 순간(pendingOps==0)에만 파일값으로 동기화해
@@ -314,6 +349,7 @@ class CatchCounterActivity : Activity() {
 
         // −1 되돌리기: 화면 정중앙의 둥근 버튼(워치와 같은 위치). −1 직후 3초 동안만 보인다.
         val frame = FrameLayout(this)
+        toastHost = frame
         frame.addView(root, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         undoView = LinearLayout(this).apply {
@@ -403,6 +439,8 @@ class CatchCounterActivity : Activity() {
             unit.addView(name)
             unit.addView(digits)
             unit.addView(controls)
+            while (unitViews.size <= index) unitViews.add(unit)
+            unitViews[index] = unit
             return FitLayout(this).apply { addView(unit) }
         }
 
@@ -659,8 +697,18 @@ class CatchCounterActivity : Activity() {
         }
         val (ax, ay) = center(dialViews[0])
         val (bx, by) = center(dialViews[1])
+        var cy = (ay + by) / 2f
+        // 세로: 숫자판 중심 사이에 두면 위 카운터의 버튼과 겹칠 수 있어,
+        // 위 카운터 아래끝과 아래 카운터 위끝 사이(빈 곳)의 가운데에 둔다.
+        val portrait = resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+        if (portrait && unitViews.size >= 2) {
+            val top = IntArray(2).also { unitViews[0].getLocationOnScreen(it) }
+            val bottom = IntArray(2).also { unitViews[1].getLocationOnScreen(it) }
+            val endOfFirst = top[1] + unitViews[0].height * unitViews[0].scaleY
+            cy = (endOfFirst + bottom[1]) / 2f
+        }
         v.translationX = (ax + bx) / 2f - p[0] - parent.width / 2f
-        v.translationY = (ay + by) / 2f - p[1] - parent.height / 2f
+        v.translationY = cy - p[1] - parent.height / 2f
     }
 
     /**

@@ -64,6 +64,42 @@ import 'package:share_plus/share_plus.dart';
 }
 
 /// 하루치 메모를 시스템 공유 시트로 내보낸다(블로그/카페 등 사용자가 앱 선택).
+/// 떠 있는 버튼(현장 정보·경로 기록·카운터)이 놓이는 영역(제목 줄과 아래 메뉴 사이)의 높이.
+class _FabArea extends InheritedWidget {
+  final double height;
+  const _FabArea({required this.height, required super.child});
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_FabArea>()?.height ??
+      double.infinity;
+
+  @override
+  bool updateShouldNotify(_FabArea old) => old.height != height;
+}
+
+/// 떠 있는 버튼의 위치. [slot]: 0=현장 정보, 1=경로 기록, 2=카운터.
+/// - 가로 화면 등 영역이 낮아 세 버튼을 세로로 쌓을 수 없으면(compact) 오른쪽 아래에 가로로 나란히 둔다
+///   (이때는 끌어 옮기기를 막아 세로 화면에서 정한 위치를 보존).
+/// - 내비게이션 바(왼쪽·오른쪽)에 가리지 않게 시스템 바 폭을 더하고, 영역 안에 들어오게 제한한다.
+({double right, double bottom, bool compact}) _fabPlace(
+    BuildContext context, double right, double bottom, int slot) {
+  final mq = MediaQuery.of(context);
+  final l = mq.viewPadding.left;
+  final r = mq.viewPadding.right;
+  final area = _FabArea.of(context);
+  const size = 60.0, gap = 12.0;
+  if (area < 3 * (size + gap) + 16) {
+    return (right: r + 16 + slot * (size + gap), bottom: 12.0, compact: true);
+  }
+  final maxRight = (mq.size.width - 64.0 - l - r).clamp(0.0, double.infinity);
+  final maxBottom = (area - 64.0).clamp(0.0, double.infinity);
+  return (
+    right: r + right.clamp(0.0, maxRight).toDouble(),
+    bottom: bottom.clamp(0.0, maxBottom).toDouble(),
+    compact: false,
+  );
+}
+
 Future<void> _shareDayMemo(
   BuildContext context, {
   required List<dynamic> blocks,
@@ -750,19 +786,19 @@ class _LocationFabState extends ConsumerState<_LocationFab> {
 
   @override
   Widget build(BuildContext context) {
-    final mq = MediaQuery.of(context);
+    final p = _fabPlace(context, _right, _bottom, 0);
     return Positioned(
-      right: _right.clamp(0.0, mq.size.width - 64.0),
-      bottom: _bottom.clamp(0.0, mq.size.height - 200.0),
+      right: p.right,
+      bottom: p.bottom,
       child: GestureDetector(
         onTap: widget.onTap,
-        onPanUpdate: (details) {
+        onPanUpdate: p.compact ? null : (details) {
           setState(() {
             _right -= details.delta.dx;
             _bottom -= details.delta.dy;
           });
         },
-        onPanEnd: (_) {
+        onPanEnd: p.compact ? null : (_) {
           ref
               .read(settingsProvider.notifier)
               .updateLocationFabPosition(_right, _bottom);
@@ -1056,10 +1092,10 @@ class _TrackingFabState extends ConsumerState<_TrackingFab>
 
   @override
   Widget build(BuildContext context) {
-    final mq = MediaQuery.of(context);
+    final p = _fabPlace(context, _right, _bottom, 1);
     return Positioned(
-      right: _right.clamp(0.0, mq.size.width - 64.0),
-      bottom: _bottom.clamp(0.0, mq.size.height - 200.0),
+      right: p.right,
+      bottom: p.bottom,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -1074,13 +1110,13 @@ class _TrackingFabState extends ConsumerState<_TrackingFab>
           // (카운터 버튼은 따로 옮길 수 있도록 별도 위젯으로 분리 — _CatchLogButton)
           GestureDetector(
             onTap: _onTap,
-            onPanUpdate: (details) {
+            onPanUpdate: p.compact ? null : (details) {
               setState(() {
                 _right -= details.delta.dx;
                 _bottom -= details.delta.dy;
               });
             },
-            onPanEnd: (_) {
+            onPanEnd: p.compact ? null : (_) {
               ref
                   .read(settingsProvider.notifier)
                   .updateTrackingFabPosition(_right, _bottom);
@@ -1292,19 +1328,19 @@ class _CatchLogButtonState extends ConsumerState<_CatchLogButton>
   @override
   Widget build(BuildContext context) {
     final base = Colors.orange.shade700;
-    final mq = MediaQuery.of(context);
+    final p = _fabPlace(context, _right, _bottom, 2);
     return Positioned(
-      right: _right.clamp(0.0, mq.size.width - 64.0),
-      bottom: _bottom.clamp(0.0, mq.size.height - 200.0),
+      right: p.right,
+      bottom: p.bottom,
       child: GestureDetector(
       onTap: _onTap,
-      onPanUpdate: (details) {
+      onPanUpdate: p.compact ? null : (details) {
         setState(() {
           _right -= details.delta.dx;
           _bottom -= details.delta.dy;
         });
       },
-      onPanEnd: (_) {
+      onPanEnd: p.compact ? null : (_) {
         ref
             .read(settingsProvider.notifier)
             .updateCounterFabPosition(_right, _bottom);
@@ -1941,15 +1977,21 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
               ],
             ),
           Expanded(
-            child: Stack(
-              children: [
-                content,
-                if (showLocationButton) _LocationFab(onTap: _onLocationTap),
-                if (settingsAsync.valueOrNull?.showTrackingButton ?? true)
-                  const _TrackingFab(),
-                // 카운터는 경로 기록 버튼 표시 여부와 상관없이 항상(따로 끌어서 옮김).
-                const _CatchLogButton(),
-              ],
+            // 떠 있는 버튼이 영역 높이에 맞춰 놓이도록(가로 화면에서 위로 넘치지 않게) 높이를 알려 준다.
+            child: LayoutBuilder(
+              builder: (context, box) => _FabArea(
+                height: box.maxHeight,
+                child: Stack(
+                  children: [
+                    content,
+                    if (showLocationButton) _LocationFab(onTap: _onLocationTap),
+                    if (settingsAsync.valueOrNull?.showTrackingButton ?? true)
+                      const _TrackingFab(),
+                    // 카운터는 경로 기록 버튼 표시 여부와 상관없이 항상(따로 끌어서 옮김).
+                    const _CatchLogButton(),
+                  ],
+                ),
+              ),
             ),
           ),
           // 지난 날짜(돌아보기)에만 배너. 오늘(낚시 중) 화면엔 두지 않는다.
