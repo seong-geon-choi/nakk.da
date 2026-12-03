@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +17,10 @@ import '../../permission/presentation/location_disclosure.dart';
 import '../../file_list/presentation/file_list_provider.dart';
 import '../../file_list/domain/models/file_summary.dart';
 import '../../memo/presentation/memo_editor_screen.dart';
+import '../../../core/services/saf_service.dart';
+import '../../memo/data/md_serializer.dart';
+import '../../tide/data/tide_station_data.dart';
+import '../../memo/presentation/memo_provider.dart';
 import '../../../core/constants/api_keys.dart';
 import '../../../core/utils/media_scanner.dart';
 import '../../../core/services/tracking_service.dart';
@@ -297,6 +304,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               title: const Text('미사용 사진 정리'),
               subtitle: const Text('메모에 포함되지 않은 복사 사진을 삭제합니다'),
               onTap: () => _cleanUnusedPhotos(context, ref),
+            ),
+            ListTile(
+              leading: const Icon(Icons.cleaning_services_outlined),
+              title: const Text('빈 기록 정리'),
+              subtitle: const Text('메모·카운트·이동 경로가 없는 날의 기록 파일을 삭제합니다'),
+              onTap: () => _cleanEmptyDays(context, ref),
             ),
 
             // ── 조과 카운터 섹션 ─────────────────────────
@@ -1208,6 +1221,201 @@ Future<void> _cleanUnusedPhotos(BuildContext context, WidgetRef ref) async {
       SnackBar(content: Text('$count개 사진 삭제 완료')),
     );
   }
+}
+
+/// 메모·카운트·사진, 이동 경로, 출조정보가 없는 날(빈 기록)과, 기록 위치가 모두 바다에서 먼 날
+/// (검토 필요: 집·회사 테스트 추정)을 찾아 골라 지운다. 오늘 파일은 제외(카운터·경로 기록이
+/// 곧 쓸 수 있음). 지우기 전에 목록을 보여 주고, 검토 필요는 기본으로 체크하지 않는다.
+Future<void> _cleanEmptyDays(BuildContext context, WidgetRef ref) async {
+  final settings = ref.read(settingsProvider).valueOrNull;
+  if (settings == null || settings.savePath.isEmpty) return;
+  final messenger = ScaffoldMessenger.of(context);
+  messenger.showSnackBar(const SnackBar(
+    content: Text('빈 기록 찾는 중...'),
+    duration: Duration(minutes: 1),
+  ));
+
+  final today = DateUtils.dateOnly(DateTime.now());
+  final repo = ref.read(memoRepositoryProvider);
+  // review=false: 빈 기록(기본 체크) / review=true: 내륙 기록이라 검토 필요(기본 해제)
+  final found = <({FileSummary file, String detail, bool review})>[];
+  try {
+    final files = await ref.read(fileListProvider.future);
+    for (final f in files) {
+      if (!DateUtils.dateOnly(f.date).isBefore(today)) continue;
+      final day = await repo.loadDayFile(f.date, settings.savePath);
+      // 날짜 기본 파일만(이름을 바꾼 복사본 등은 건드리지 않음)
+      if (day == null ||
+          day.filePath.split('/').last != f.filePath.split('/').last) {
+        continue;
+      }
+      if (day.hasNoRecords) {
+        // 앱이 모르는 형식의 글이 한 줄이라도 있으면 지우지 않는다.
+        final name = f.filePath.split('/').last;
+        final raw = SafService.isSafUri(settings.savePath)
+            ? await SafService().readFile(settings.savePath, name)
+            : await File(f.filePath).readAsString();
+        if (raw == null || !MdSerializer.hasOnlyStatusContent(raw)) continue;
+        final n = day.locationBlocks.length;
+        found.add((
+          file: f,
+          detail: n > 0 ? '현장 정보 $n개' : '내용 없음',
+          review: false,
+        ));
+        continue;
+      }
+      // 검토 필요: 기록 위치가 모두 바다(조위 관측소)에서 멀면 집·회사 등에서 한 테스트로 추정.
+      final km = _nearestCoastKm(day.recordPoints);
+      if (km == null || km < _inlandKm) continue;
+      final catches = day.entries
+          .where((e) => (e.fishSpecies ?? '').trim().isNotEmpty)
+          .length;
+      final memos = day.entries.length - catches;
+      found.add((
+        file: f,
+        detail: [
+          '바다에서 ${km.round()}km',
+          if (catches > 0) '카운트 $catches',
+          if (memos > 0) '메모 $memos',
+          if (day.trackPoints.isNotEmpty) '경로',
+        ].join(' · '),
+        review: true,
+      ));
+    }
+  } catch (_) {/* 읽기 실패한 파일은 건너뜀 */}
+  messenger.hideCurrentSnackBar();
+  if (!context.mounted) return;
+  if (found.isEmpty) {
+    messenger.showSnackBar(const SnackBar(content: Text('정리할 빈 기록이 없습니다')));
+    return;
+  }
+
+  final empties = found.where((e) => !e.review).toList();
+  final reviews = found.where((e) => e.review).toList();
+  final selected = {for (final e in empties) e.file.filePath};
+  String date(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  Widget header(String text, String sub) => Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 2),
+        child: Text.rich(TextSpan(
+          text: text,
+          style: const TextStyle(fontWeight: FontWeight.bold),
+          children: [
+            TextSpan(
+              text: '  $sub',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal),
+            ),
+          ],
+        )),
+      );
+
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (dctx) => StatefulBuilder(
+      builder: (dctx, setLocal) {
+        Widget tile(({FileSummary file, String detail, bool review}) e) =>
+            CheckboxListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text('${date(e.file.date)} (${e.detail})'),
+              value: selected.contains(e.file.filePath),
+              onChanged: (v) => setLocal(() {
+                if (v == true) {
+                  selected.add(e.file.filePath);
+                } else {
+                  selected.remove(e.file.filePath);
+                }
+              }),
+            );
+        return AlertDialog(
+          title: const Text('기록 정리'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '체크한 날의 기록 파일을 삭제합니다.\n'
+                  '• 현장 정보만 있는 날은 그날의 날씨·물때 기록도 함께 지워집니다\n'
+                  '• 삭제하면 되돌릴 수 없습니다\n'
+                  '• 구글 드라이브 백업본도 다음 백업 때 드라이브 휴지통으로 옮깁니다',
+                  style: TextStyle(fontSize: 13),
+                ),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      if (empties.isNotEmpty) ...[
+                        header('빈 기록 ${empties.length}개',
+                            '메모·카운트·이동 경로 없음'),
+                        for (final e in empties) tile(e),
+                      ],
+                      if (reviews.isNotEmpty) ...[
+                        header('검토 필요 ${reviews.length}개',
+                            '바다에서 먼 곳의 기록(집·회사 테스트 등)'),
+                        for (final e in reviews) tile(e),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dctx, false),
+              child: const Text('취소'),
+            ),
+            FilledButton(
+              onPressed:
+                  selected.isEmpty ? null : () => Navigator.pop(dctx, true),
+              child: Text('${selected.length}개 삭제'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  if (ok != true) return;
+
+  var deleted = 0;
+  final notifier = ref.read(fileListProvider.notifier);
+  for (final path in selected) {
+    try {
+      await notifier.delete(path);
+      deleted++;
+    } catch (_) {/* 실패한 파일은 남김 */}
+  }
+  messenger.showSnackBar(SnackBar(content: Text('기록 $deleted개 삭제 완료')));
+}
+
+/// 이 거리(km)보다 모든 기록 위치가 바다(가장 가까운 조위 관측소)에서 멀면 '검토 필요'.
+const _inlandKm = 15.0;
+
+/// 기록 위치들 중 바다(조위 관측소)에 가장 가까운 거리(km). 위치가 없으면 null.
+double? _nearestCoastKm(Iterable<({double lat, double lng})> points) {
+  double? best;
+  for (final p in points) {
+    for (final s in kTideStations) {
+      final d = _distanceKm(p.lat, p.lng, s.latitude, s.longitude);
+      if (best == null || d < best) best = d;
+    }
+  }
+  return best;
+}
+
+double _distanceKm(double lat1, double lng1, double lat2, double lng2) {
+  const r = 6371.0;
+  final dLat = (lat2 - lat1) * math.pi / 180;
+  final dLng = (lng2 - lng1) * math.pi / 180;
+  final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+      math.cos(lat1 * math.pi / 180) *
+          math.cos(lat2 * math.pi / 180) *
+          math.sin(dLng / 2) *
+          math.sin(dLng / 2);
+  return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
 }
 
 /// 홈화면에 '조과 카운터' 고정 바로가기 추가 요청(시스템 확인 대화상자가 뜸).

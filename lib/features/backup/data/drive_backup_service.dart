@@ -286,6 +286,17 @@ class DriveBackupService {
     await api.files.delete(fileId);
   }
 
+  /// 백업 폴더의 메모(md) 파일을 드라이브 휴지통으로 옮긴다(30일 안에 드라이브에서 되살릴 수 있음).
+  /// 드라이브에 없으면 할 일이 없으니 그대로 끝.
+  Future<void> trashMdFile(String filename) async {
+    final api = await _getApi();
+    if (api == null) throw StateError('drive not signed in');
+    final folderId = await _getOrCreateFolder(api);
+    final fileId = await _findFile(api, filename, folderId);
+    if (fileId == null) return;
+    await api.files.update(drive.File()..trashed = true, fileId);
+  }
+
   Future<List<DriveFileInfo>> listMdFiles() async {
     final api = await _getApi();
     if (api == null) return [];

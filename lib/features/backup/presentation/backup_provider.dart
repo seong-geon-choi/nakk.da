@@ -306,6 +306,49 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
     await prefs.setStringList(_pendingDeletesKey, failed);
   }
 
+  // 사용자가 휴대폰에서 직접 지운 메모 파일 이름. 다음 백업 때 드라이브에서도 휴지통으로 옮기고,
+  // 그 전에 복원해도 다시 내려받지 않는다(지운 날이 되살아나지 않게).
+  static const _pendingMdDeletesKey = 'backup_pending_md_deletes';
+
+  /// 메모 목록·기록 정리에서 지운 md 파일을 드라이브 삭제 대기열에 넣고, 가능하면 바로 처리.
+  Future<void> queueMdDelete(String filename, String savePath) async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_pendingMdDeletesKey) ?? [];
+    if (!list.contains(filename)) {
+      await prefs.setStringList(_pendingMdDeletesKey, [...list, filename]);
+    }
+    try {
+      final settings = await ref.read(settingsProvider.future);
+      if (!settings.driveBackupEnabled || !await _networkAllowed()) return;
+      await _flushPendingMdDeletes(savePath);
+    } catch (_) {/* 다음 백업 때 다시 시도 */}
+  }
+
+  Future<Set<String>> _pendingMdDeletes() async {
+    final prefs = await SharedPreferences.getInstance();
+    return (prefs.getStringList(_pendingMdDeletesKey) ?? const []).toSet();
+  }
+
+  /// 대기열의 md 파일을 드라이브 휴지통으로. 휴대폰에 같은 이름 파일이 다시 생겼으면 지우지 않고 뺀다.
+  Future<void> _flushPendingMdDeletes(String savePath) async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_pendingMdDeletesKey) ?? [];
+    if (list.isEmpty) return;
+    final svc = ref.read(driveBackupServiceProvider);
+    final manifest = await _loadManifest();
+    final failed = <String>[];
+    for (final name in list) {
+      try {
+        if (await _read(savePath, name) == null) await svc.trashMdFile(name);
+        manifest.remove(name);
+      } catch (_) {
+        failed.add(name);
+      }
+    }
+    await _saveManifest(manifest);
+    await prefs.setStringList(_pendingMdDeletesKey, failed);
+  }
+
   static const _autoBackupDateKey = 'backup_auto_last_date';
   bool _autoRunning = false;
 
@@ -328,6 +371,7 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
         await backupAll(settings.savePath);
       } else {
         await _flushPendingDeletes();
+        await _flushPendingMdDeletes(settings.savePath);
         await backupSettingsOnly();
       }
       await prefs.setString(_autoBackupDateKey, today);
@@ -349,6 +393,7 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
         return const BackupAllResult(total: 0, succeeded: 0, skippedNoWifi: true);
       }
       await _flushPendingDeletes(); // Wi-Fi가 아니어서 미뤄 둔 삭제
+      await _flushPendingMdDeletes(savePath); // 휴대폰에서 지운 메모 → 드라이브 휴지통
 
       // 전체 파일 목록을 먼저 수집해서 total 확정
       final filenames = await _listMdFiles(savePath);
@@ -558,7 +603,11 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
       final watermarkRestored = await restoreWatermarkSettings();
 
       // 전체 복원 대상 파악 (total 확정)
-      final mdFiles = await svc.listMdFiles();
+      // 휴대폰에서 지웠는데 아직 드라이브에 남은 파일은 되살리지 않는다.
+      final pendingMd = await _pendingMdDeletes();
+      final mdFiles = (await svc.listMdFiles())
+          .where((f) => !pendingMd.contains(f.name))
+          .toList();
       final localMediaSet =
           includeMedia ? (await _listMediaFiles(savePath)).toSet() : <String>{};
       // 갤러리 원본(절대경로)이 이미 로컬에 있는 사진의 basename.
