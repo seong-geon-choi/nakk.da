@@ -310,7 +310,7 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
   // 그 전에 복원해도 다시 내려받지 않는다(지운 날이 되살아나지 않게).
   static const _pendingMdDeletesKey = 'backup_pending_md_deletes';
 
-  /// 메모 목록·기록 정리에서 지운 md 파일을 드라이브 삭제 대기열에 넣고, 가능하면 바로 처리.
+  /// 메모 목록에서 지운 md 파일을 드라이브 삭제 대기열에 넣고, 가능하면 바로 처리.
   Future<void> queueMdDelete(String filename, String savePath) async {
     final prefs = await SharedPreferences.getInstance();
     final list = prefs.getStringList(_pendingMdDeletesKey) ?? [];

@@ -42,6 +42,10 @@ import '../../core/services/memo_share_service.dart';
 import '../../core/services/app_update_service.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/share_pick_sheet.dart';
+import '../../core/widgets/catch_tide_chart.dart';
+import '../../features/memo/domain/day_file_digest.dart';
+import '../../features/memo/presentation/day_file_digest_view.dart';
+import '../../core/services/watch_settings_service.dart';
 // import '../../core/widgets/check_mark.dart'; // '좌표 찍기' 비활성화로 미사용
 import 'dart:io';
 import 'package:geolocator/geolocator.dart';
@@ -329,6 +333,7 @@ class _Body extends ConsumerStatefulWidget {
   final Future<void> Function(int, LocationStatus)? onEditLocationSave;
   final Future<void> Function(int)? onRemoveBlock;
   final Future<void> Function()? onRefresh; // 당겨서 새로고침
+  final VoidCallback? onBlankLongPress; // 아래 빈 곳 길게 누르기 → 조과 요약·파일 삭제
 
   const _Body({
     this.dayFile,
@@ -336,6 +341,7 @@ class _Body extends ConsumerStatefulWidget {
     this.onEditLocationSave,
     this.onRemoveBlock,
     this.onRefresh,
+    this.onBlankLongPress,
   });
 
   @override
@@ -387,12 +393,22 @@ class _BodyState extends ConsumerState<_Body> {
       content = LayoutBuilder(
         builder: (context, c) => SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: c.maxHeight),
-            child: const EmptyStateView(
-              icon: Icons.mic_none,
-              message: '오늘의 메모가 없습니다',
-              subMessage: '아래 버튼을 눌러 첫 메모를 남겨보세요',
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onLongPress: widget.onBlankLongPress,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: c.maxHeight),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const EmptyStateView(
+                    icon: Icons.mic_none,
+                    message: '오늘의 메모가 없습니다',
+                    subMessage: '아래 버튼을 눌러 첫 메모를 남겨보세요',
+                  ),
+                  if (dayFile != null) _hiddenLine(context, dayFile),
+                ],
+              ),
             ),
           ),
         ),
@@ -426,10 +442,16 @@ class _BodyState extends ConsumerState<_Body> {
     return ListView.separated(
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(16),
-      itemCount: visibleIndices.length,
-      separatorBuilder: (context, index) => const Divider(height: 24),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      // 맨 아래 여유 공간 1칸 추가(길게 누르면 조과 요약 추가·파일 삭제 메뉴)
+      itemCount: visibleIndices.length + 1,
+      separatorBuilder: (context, index) => index < visibleIndices.length - 1
+          ? const Divider(height: 24)
+          : const SizedBox(height: 8),
       itemBuilder: (context, position) {
+        if (position == visibleIndices.length) {
+          return _blankArea(context, dayFile);
+        }
         final index = visibleIndices[position];
         final block = dayFile.blocks[index];
         final blockKey = block is MemoEntry
@@ -504,6 +526,53 @@ class _BodyState extends ConsumerState<_Body> {
                   : const SizedBox.shrink(),
         );
       },
+    );
+  }
+
+  Widget _blankArea(BuildContext context, DayFile dayFile) {
+    final cs = Theme.of(context).colorScheme;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: widget.onBlankLongPress,
+      child: SizedBox(
+        height: 200,
+        child: Column(
+          children: [
+            _hiddenLine(context, dayFile),
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Text(
+                '빈 곳을 길게 누르면 메뉴(조과 요약·초기화·삭제)',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 12, color: cs.onSurface.withValues(alpha: 0.3)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 메모 화면에 안 보이는 기록(카운터·이동 경로) 한 줄. 누르면 파일 내용 요약 창.
+  Widget _hiddenLine(BuildContext context, DayFile dayFile) {
+    final line = DayFileDigest.of(dayFile).hiddenLine;
+    if (line == null) return const SizedBox.shrink();
+    return InkWell(
+      onTap: () => showDayFileDigest(context, dayFile),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        child: Text(
+          '$line  ›',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+              fontSize: 13,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.5)),
+        ),
+      ),
     );
   }
 }
@@ -1895,6 +1964,7 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
               ref.invalidate(fileListProvider);
               await ref.read(dayFileProvider(path).future);
             },
+            onBlankLongPress: () => _onBlankLongPress(dayFile),
           ),
         );
         // 낚시-복잡 모드: 상단에 출조 정보(태클·조과) 카드 노출
@@ -2022,6 +2092,238 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
 
   /// 빈 영역 가로 스와이프로 이전/이후 날짜의 기존 메모 파일로 이동.
   /// direction: +1 = 이후(미래), -1 = 이전(과거). 빈 날짜는 건너뛰고 다음 파일로.
+  /// 메모 화면 아래 빈 곳 길게 누르기: 조과 요약 추가 / 파일 삭제.
+  Future<void> _onBlankLongPress(DayFile? day) async {
+    final catches = _catchesBySpecies(day);
+    final catchCount = catches.values.fold<int>(0, (a, l) => a + l.length);
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.bar_chart),
+              title: const Text('조과 요약 추가'),
+              subtitle: Text(catches.isEmpty
+                  ? '이날 카운터 기록이 없습니다'
+                  : '낚시 종료 때처럼 어종별 수·조위 그래프를 메모로 추가합니다'),
+              enabled: catches.isNotEmpty,
+              onTap: () => Navigator.of(sheetCtx).pop('summary'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.restart_alt),
+              title: const Text('카운터 기록 초기화'),
+              subtitle: Text(catchCount == 0
+                  ? '이날 카운터 기록이 없습니다'
+                  : '카운트 $catchCount개와 조과 요약을 지웁니다(직접 쓴 메모는 남음)'),
+              enabled: catchCount > 0,
+              onTap: () => Navigator.of(sheetCtx).pop('reset'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('파일 삭제', style: TextStyle(color: Colors.red)),
+              enabled: day != null,
+              onTap: () => Navigator.of(sheetCtx).pop('delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || day == null) return;
+    if (action == 'summary') await _addCounterSummary(day, catches);
+    if (action == 'reset') await _resetCounterRecords(catches);
+    if (action == 'delete') await _deleteCurrentFile(day);
+  }
+
+  /// 카운터 조과(🎣) 어종별 기록 시각 — 낚시 종료 '조과 요약'과 같은 집계 기준.
+  Map<String, List<DateTime>> _catchesBySpecies(DayFile? day) {
+    final m = <String, List<DateTime>>{};
+    for (final e in day?.entries ?? const <MemoEntry>[]) {
+      final sp = e.fishSpecies?.trim();
+      if (e.quickCatch && sp != null && sp.isNotEmpty) {
+        m.putIfAbsent(sp, () => []).add(e.timestamp);
+      }
+    }
+    return m;
+  }
+
+  /// 낚시 종료 때 들어가는 '🏁 조과 요약'(네이티브 CatchSummary)을 지금 넣는다.
+  /// 미리보기로 확인한 뒤 추가하며, 이미 있는 요약은 새것으로 바뀐다(하루 1개 유지).
+  Future<void> _addCounterSummary(
+      DayFile day, Map<String, List<DateTime>> catches) async {
+    final tides = day.locationBlocks
+        .map((l) => l.tides)
+        .firstWhere((t) => t.isNotEmpty, orElse: () => const []);
+    final colors = await WatchSettingsService.counterColors();
+    final all = [for (final l in catches.values) ...l]..sort();
+    String hm(DateTime d) =>
+        '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    final species = catches.keys.toList()
+      ..sort((a, b) => catches[b]!.length.compareTo(catches[a]!.length));
+    final hasSummary = day.entries.any((e) => (e.text ?? '').contains('🏁 조과 요약'));
+    if (!mounted) return;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        title: const Text('조과 요약 추가'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CatchTideChart(
+                  tides: tides, catchesBySpecies: catches, counterColors: colors),
+              const SizedBox(height: 8),
+              Text(
+                '${hm(all.first)}~${hm(all.last)}\n'
+                '${species.map((s) => '$s ${catches[s]!.length}').join(' · ')} '
+                '(총 ${all.length}마리)',
+                style: const TextStyle(fontSize: 13),
+              ),
+              if (hasSummary) ...[
+                const SizedBox(height: 8),
+                Text('이미 있는 조과 요약은 새것으로 바뀝니다.',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(dctx)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.6))),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dctx, false),
+              child: const Text('취소')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dctx, true),
+              child: const Text('메모로 추가')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    final path = _filePath;
+    final name = path.replaceAll('\\', '/').split('/').last.replaceAll('.md', '');
+    final added = await CatchLogService().writeCatchSummary(name);
+    ref.invalidate(dayFileProvider(path));
+    ref.invalidate(fileListProvider);
+    final savePath = ref.read(settingsProvider).valueOrNull?.savePath ?? '';
+    final date = FileNameParser.parseDate('$name.md');
+    if (added && date != null && savePath.isNotEmpty) {
+      unawaited(ref.read(backupProvider.notifier).syncMdFile(date, savePath));
+    }
+    if (mounted) {
+      showAppToast(context, added ? '조과 요약을 추가했습니다' : '조과 요약을 만들지 못했습니다');
+    }
+  }
+
+  /// 그날 카운터 기록(🎣)과 조과 요약을 지운다. 직접 쓴 메모·사진·현장 정보·경로는 남는다.
+  Future<void> _resetCounterRecords(Map<String, List<DateTime>> catches) async {
+    final total = catches.values.fold<int>(0, (a, l) => a + l.length);
+    final species = catches.keys.toList()
+      ..sort((a, b) => catches[b]!.length.compareTo(catches[a]!.length));
+    final ok = await ConfirmDialog.show(
+      context,
+      title: '카운터 기록 초기화',
+      content: '$_displayName의 카운트 $total개'
+          '(${species.map((s) => '$s ${catches[s]!.length}').join(' · ')})와 '
+          '조과 요약을 지울까요? 복구할 수 없습니다.\n직접 쓴 메모·사진·현장 정보·이동 경로는 남습니다.',
+      confirmLabel: '초기화',
+      isDestructive: true,
+    );
+    if (!ok || !mounted) return;
+    final path = _filePath;
+    final name =
+        path.replaceAll('\\', '/').split('/').last.replaceAll('.md', '');
+    await CatchLogService().clearCatches(name);
+    ref.invalidate(dayFileProvider(path));
+    ref.invalidate(fileListProvider);
+    final savePath = ref.read(settingsProvider).valueOrNull?.savePath ?? '';
+    final date = FileNameParser.parseDate('$name.md');
+    if (date != null && savePath.isNotEmpty) {
+      unawaited(ref.read(backupProvider.notifier).syncMdFile(date, savePath));
+    }
+    if (mounted) showAppToast(context, '카운터 기록을 초기화했습니다');
+  }
+
+  /// 지금 보고 있는 날짜 파일 삭제(드라이브 백업본은 다음 백업 때 휴지통으로).
+  Future<void> _deleteCurrentFile(DayFile day) async {
+    final digest = DayFileDigest.of(day);
+    // '지도에서 보기'로 지도를 보고 돌아오면 확인 창을 다시 띄운다.
+    String? action;
+    do {
+      if (!mounted) return;
+      action = await showDialog<String>(
+        context: context,
+        builder: (dctx) => AlertDialog(
+          title: const Text('파일 삭제'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('$_displayName 기록 파일을 삭제할까요? 메모·카운트·이동 경로가 모두 '
+                    '지워지고 복구할 수 없습니다.\n구글 드라이브 백업본은 다음 백업 때 '
+                    '드라이브 휴지통으로 옮깁니다.'),
+                const SizedBox(height: 12),
+                DayFileDigestView(digest),
+              ],
+            ),
+          ),
+          actions: [
+            DigestActionRow(
+              onMap: digest.hasLocation ? () => Navigator.pop(dctx, 'map') : null,
+              onCancel: () => Navigator.pop(dctx),
+              confirmLabel: '삭제',
+              onConfirm: () => Navigator.pop(dctx, 'delete'),
+            ),
+          ],
+        ),
+      );
+      if (action == 'map' && mounted) await openDayOnMap(context, day);
+    } while (action == 'map' && mounted);
+    if (action != 'delete' || !mounted) return;
+    final path = _filePath;
+    try {
+      await ref.read(fileListProvider.notifier).delete(path);
+    } catch (_) {
+      if (mounted) showAppToast(context, '삭제하지 못했습니다');
+      return;
+    }
+    ref.invalidate(dayFileProvider(path));
+    if (!mounted) return;
+    showAppToast(context, '$_displayName 파일을 삭제했습니다');
+    // 남은 날짜 파일 중 지운 날과 가장 가까운 날로 이동(같은 거리면 이전 날짜).
+    final deleted = FileNameParser.parseDate(path.replaceAll('\\', '/').split('/').last);
+    FileSummary? target;
+    if (deleted != null) {
+      final files = await ref.read(fileListProvider.future);
+      final dateOnly = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+      var best = 1 << 30;
+      for (final f in files) {
+        if (!dateOnly.hasMatch(f.displayName)) continue; // 이름 바꾼 복사본 제외
+        final diff = f.date.difference(deleted).inDays.abs();
+        if (diff < best || (diff == best && f.date.isBefore(deleted))) {
+          best = diff;
+          target = f;
+        }
+      }
+    }
+    if (!mounted) return;
+    if (target != null) {
+      setState(() => _navPath = target!.filePath);
+    } else if (!_isEntryPoint && context.canPop()) {
+      context.pop();
+    } else if (_navPath != null) {
+      setState(() => _navPath = null); // 남은 파일이 없으면 오늘로
+    }
+  }
+
   void _navigateDay(int direction) {
     final files = ref.read(fileListProvider).valueOrNull;
     if (files == null || files.isEmpty) return;

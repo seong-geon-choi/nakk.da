@@ -52,6 +52,7 @@ class FileListRepositoryImpl implements FileListRepository {
         _CachedSummary(
           mtime: mtimes[name]?.millisecondsSinceEpoch ?? 0,
           entryCount: _countEntries(content),
+          catchCount: _countCatches(content),
           address: address,
           gps: gps,
         ),
@@ -72,6 +73,7 @@ class FileListRepositoryImpl implements FileListRepository {
         filePath: '$folderUri/$name',
         displayName: name.replaceAll('.md', ''),
         entryCount: c.entryCount,
+        catchCount: c.catchCount,
         displayFolderPath: displayPath,
         address: c.address ?? await _regionFor(c.gps),
       ));
@@ -109,6 +111,7 @@ class FileListRepositoryImpl implements FileListRepository {
         summary = _CachedSummary(
           mtime: mtime,
           entryCount: _countEntries(content),
+          catchCount: _countCatches(content),
           address: address,
           gps: gps,
         );
@@ -119,6 +122,7 @@ class FileListRepositoryImpl implements FileListRepository {
         filePath: file.path,
         displayName: name.replaceAll('.md', ''),
         entryCount: summary.entryCount,
+        catchCount: summary.catchCount,
         displayFolderPath: savePath,
         address: summary.address ?? await _regionFor(summary.gps),
       ));
@@ -130,7 +134,8 @@ class FileListRepositoryImpl implements FileListRepository {
 
   // ── 요약 캐시 (수정시간 기반) ───────────────────────────────
   // v2: gps 대체 좌표 필드 추가(현장 정보 없는 메모의 지역명 표시용)
-  static const _cachePrefix = 'file_summary_cache_v2:';
+  // v3: 카운터 조과 기록 수(k) 추가 — 메모 수와 나눠 표시
+  static const _cachePrefix = 'file_summary_cache_v3:';
 
   Future<Map<String, _CachedSummary>> _loadCache(String savePath) async {
     final prefs = await SharedPreferences.getInstance();
@@ -145,6 +150,7 @@ class FileListRepositoryImpl implements FileListRepository {
           _CachedSummary(
             mtime: m['m'] as int,
             entryCount: m['c'] as int,
+            catchCount: m['k'] as int? ?? 0,
             address: m['a'] as String?,
             gps: m['g'] as String?,
           ),
@@ -159,7 +165,7 @@ class FileListRepositoryImpl implements FileListRepository {
       String savePath, Map<String, _CachedSummary> cache) async {
     final prefs = await SharedPreferences.getInstance();
     final map = cache.map((k, v) =>
-        MapEntry(k, {'m': v.mtime, 'c': v.entryCount, 'a': v.address, 'g': v.gps}));
+        MapEntry(k, {'m': v.mtime, 'c': v.entryCount, 'k': v.catchCount, 'a': v.address, 'g': v.gps}));
     await prefs.setString('$_cachePrefix$savePath', jsonEncode(map));
   }
 
@@ -261,6 +267,11 @@ class FileListRepositoryImpl implements FileListRepository {
     return RegExp(r'^### ', multiLine: true).allMatches(content).length;
   }
 
+  // 카운터 조과 기록(메모 화면에서 숨기는 '- 🎣 어종' 항목) 수
+  int _countCatches(String content) {
+    return RegExp(r'^- 🎣 ', multiLine: true).allMatches(content).length;
+  }
+
   // 현장 정보의 실제 주소가 있으면 (주소, null).
   // 없으면 지역명 역지오코딩에 쓸 대체 GPS 좌표 "lat,lng"를 (null, gps)로 반환.
   // 우선순위: 현장 정보 좌표 → 첫 메모(🛰) → 트래킹 포인트.
@@ -358,11 +369,13 @@ class FileListRepositoryImpl implements FileListRepository {
 class _CachedSummary {
   final int mtime; // millisecondsSinceEpoch
   final int entryCount;
+  final int catchCount;
   final String? address;
   final String? gps; // 주소가 없을 때 지역명 역지오코딩에 쓰는 대체 좌표 "lat,lng"
   const _CachedSummary({
     required this.mtime,
     required this.entryCount,
+    this.catchCount = 0,
     required this.address,
     this.gps,
   });

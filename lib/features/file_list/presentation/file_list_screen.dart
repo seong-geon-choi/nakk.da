@@ -8,6 +8,10 @@ import '../../../core/widgets/ad_banner_slot.dart';
 import '../../../core/router/app_router.dart';
 import '../../settings/presentation/settings_provider.dart';
 import '../../tide/presentation/tide_calendar.dart';
+import '../../memo/domain/day_file_digest.dart';
+import '../../memo/presentation/day_file_digest_view.dart';
+import '../../memo/presentation/memo_provider.dart';
+import '../../memo/domain/models/day_file.dart';
 
 class FileListScreen extends ConsumerStatefulWidget {
   const FileListScreen({super.key});
@@ -378,7 +382,12 @@ class _FileItemState extends ConsumerState<_FileItem> {
               ),
             ),
             Text(
-              '${file.entryCount}개',
+              // 메모 수와 카운터 조과 수를 나눠 표시(예: 3개 · 🎣58)
+              [
+                if (file.entryCount - file.catchCount > 0 || file.catchCount == 0)
+                  '${file.entryCount - file.catchCount}개',
+                if (file.catchCount > 0) '🎣${file.catchCount}',
+              ].join(' · '),
               style: TextStyle(
                 fontSize: 13,
                 color: textColor.withValues(alpha: 0.5),
@@ -512,42 +521,64 @@ class _FileItemState extends ConsumerState<_FileItem> {
 
   Future<void> _showDeleteDialog() async {
     bool deletePhotos = false;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: const Text('메모 삭제'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('${file.displayName} 을(를) 삭제할까요?'),
-              const SizedBox(height: 12),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('연결된 사진도 함께 삭제',
-                    style: TextStyle(fontSize: 14)),
-                value: deletePhotos,
-                onChanged: (v) => setState(() => deletePhotos = v ?? false),
-                controlAffinity: ListTileControlAffinity.leading,
+    // 날짜 기본 파일이면 안에 든 내용(숨은 카운터·이동 경로 포함)을 요약해 보여 준다.
+    // 이름을 바꾼 복사본은 날짜로 읽으면 원본이 읽히므로 요약하지 않는다.
+    DayFile? day;
+    DayFileDigest? digest;
+    if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(file.displayName)) {
+      try {
+        day = await ref.read(dayFileProvider(file.filePath).future);
+        if (day != null) digest = DayFileDigest.of(day);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    // '지도에서 보기'로 지도를 보고 돌아오면 확인 창을 다시 띄운다.
+    String? action;
+    do {
+      if (!mounted) return;
+      action = await showDialog<String>(
+        context: context,
+        builder: (_) => StatefulBuilder(
+          builder: (ctx, setState) => AlertDialog(
+            title: const Text('메모 삭제'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${file.displayName} 을(를) 삭제할까요?'),
+                if (digest != null) ...[
+                  const SizedBox(height: 12),
+                  DayFileDigestView(digest),
+                ],
+                const SizedBox(height: 12),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('연결된 사진도 함께 삭제',
+                      style: TextStyle(fontSize: 14)),
+                  value: deletePhotos,
+                  onChanged: (v) => setState(() => deletePhotos = v ?? false),
+                  controlAffinity: ListTileControlAffinity.leading,
+                ),
+              ],
+            ),
+            actions: [
+              DigestActionRow(
+                onMap: day != null && digest != null && digest.hasLocation
+                    ? () => Navigator.of(ctx).pop('map')
+                    : null,
+                onCancel: () => Navigator.of(ctx).pop(),
+                confirmLabel: '삭제',
+                onConfirm: () => Navigator.of(ctx).pop('delete'),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('취소'),
-            ),
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: Colors.red),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('삭제'),
-            ),
-          ],
         ),
-      ),
-    );
-    if (confirmed == true && mounted) {
+      );
+      if (action == 'map' && day != null && mounted) {
+        await openDayOnMap(context, day);
+      }
+    } while (action == 'map' && mounted);
+    if (action == 'delete' && mounted) {
       await ref
           .read(fileListProvider.notifier)
           .delete(file.filePath, deletePhotos: deletePhotos);

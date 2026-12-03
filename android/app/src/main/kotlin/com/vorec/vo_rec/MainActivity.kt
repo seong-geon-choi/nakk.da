@@ -571,6 +571,15 @@ class MainActivity : FlutterActivity() {
                         LocationTrackingService.stop(this)
                         result.success(null)
                     }
+                    // 메모 화면 '조과 요약 추가': 낚시 종료 때와 같은 조과 요약을 그날 메모에 넣는다
+                    // (기존 요약은 새것으로 교체). 파일 I/O라 백그라운드에서 실행.
+                    "writeCatchSummary" -> {
+                        val date = call.argument<String>("date") ?: CatchSummary.today()
+                        Thread {
+                            val ok = try { CatchSummary.write(this, date) } catch (_: Exception) { false }
+                            runOnUiThread { result.success(ok) }
+                        }.start()
+                    }
                     // 모아 둔 위치를 즉시 받아 저장(지도 진입·현재 위치 확인 시).
                     "flushTracking" -> LocationTrackingService.flush { result.success(null) }
                     // 저장 보류 중인 최신 점(지도에 경로 끝을 바로 그리기 위한 표시 전용).
@@ -731,6 +740,30 @@ class MainActivity : FlutterActivity() {
                         CatchLogService.prefsOf(this).edit()
                             .putString(CatchLogService.PREFS_TIDE_TODAY, obj.toString()).apply()
                         result.success(null)
+                    }
+                    // 메모 화면 '카운터 기록 초기화': 그날 🎣 기록·조과 요약을 지운다.
+                    // 오늘이고 카운터가 켜져 있으면 서비스가 처리(알림·워치 숫자까지 갱신).
+                    "clearCatches" -> {
+                        val date = call.argument<String>("date") ?: CatchSummary.today()
+                        val active = CatchLogService.prefsOf(this)
+                            .getBoolean(CatchLogService.PREFS_ACTIVE_KEY, false)
+                        if (date == CatchSummary.today() && active) {
+                            startService(Intent(this, CatchLogService::class.java)
+                                .setAction(CatchLogService.ACTION_CLEAR_ALL))
+                            result.success(true)
+                        } else {
+                            Thread {
+                                try {
+                                    CatchLogService.clearAllCatchesFromFile(this, date)
+                                    sendBroadcast(Intent(CatchLogService.ACTION_COUNTS_CHANGED)
+                                        .setPackage(packageName))
+                                    if (date == CatchSummary.today()) {
+                                        CatchLogService.pushStateToWatch(this)
+                                    }
+                                } catch (_: Exception) {}
+                                runOnUiThread { result.success(true) }
+                            }.start()
+                        }
                     }
                     "isCatchSession" -> {
                         result.success(CatchLogService.prefsOf(this)

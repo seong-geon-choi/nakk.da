@@ -688,11 +688,11 @@ class CatchLogService : Service() {
         }
 
         /**
-         * 오늘 파일의 조과 기록(- 🎣 줄)을 전부 삭제. 조과 줄만 있던 항목은 통째로 지우고,
+         * 그날(기본 오늘) 파일의 조과 기록(- 🎣 줄)을 전부 삭제. 조과 줄만 있던 항목은 통째로 지우고,
          * 사용자가 사진·글을 덧붙인 항목은 🎣 줄만 지워 나머지 내용은 보존한다.
          */
-        fun clearAllCatchesFromFile(context: Context): Unit = synchronized(fileLock) {
-            val txt = readMd(context) ?: return@synchronized
+        fun clearAllCatchesFromFile(context: Context, date: String = todayStr()): Unit = synchronized(fileLock) {
+            val txt = readMd(context, date) ?: return@synchronized
             val segs = txt.split("\n---\n")
             val out = ArrayList<String>(segs.size)
             out.add(segs[0])
@@ -706,9 +706,9 @@ class CatchLogService : Service() {
                 if (hasUserContent(kept)) out.add(kept.joinToString("\n"))
                 else out[out.size - 1] = withHiddenLines(out.last(), kept)
             }
-            if (out != segs) writeMd(context, out.joinToString("\n---\n"))
-            // 조과를 모두 지웠으니 오늘의 조과 요약·카운터 캡처도 함께 정리.
-            CatchSummary.clear(context, CatchSummary.today())
+            if (out != segs) writeMd(context, out.joinToString("\n---\n"), date)
+            // 조과를 모두 지웠으니 그날의 조과 요약·카운터 캡처도 함께 정리.
+            CatchSummary.clear(context, date)
         }
 
         /** 오늘 파일에 사진 항목(![](경로))을 추가 — Dart MdSerializer와 같은 형식. */

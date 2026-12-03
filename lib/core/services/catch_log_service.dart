@@ -27,6 +27,24 @@ class CatchLogService {
     } catch (_) {}
   }
 
+  /// 그날(yyyy-MM-dd) 메모의 카운터 기록(🎣)과 조과 요약을 모두 지운다(직접 쓴 글·사진은 남김).
+  Future<void> clearCatches(String date) async {
+    try {
+      await _channel.invokeMethod('clearCatches', {'date': date});
+    } catch (_) {}
+  }
+
+  /// 그날(yyyy-MM-dd) 메모에 낚시 종료 때와 같은 '🏁 조과 요약'을 넣는다(기존 요약은 교체).
+  /// 조과가 없거나 실패하면 false.
+  Future<bool> writeCatchSummary(String date) async {
+    try {
+      return await _channel.invokeMethod<bool>('writeCatchSummary', {'date': date}) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> isCatchSession() async {
     try {
       return await _channel.invokeMethod<bool>('isCatchSession') ?? false;

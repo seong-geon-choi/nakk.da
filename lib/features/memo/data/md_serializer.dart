@@ -7,27 +7,6 @@ import '../../weather/data/weather_service.dart';
 import '../../../core/services/tracking_service.dart';
 
 class MdSerializer {
-  /// 파일에 제목(# 날짜)·현장 정보(## 현황 블록)·숨김 주석·구분선 말고는 아무 글도 없는지.
-  /// '빈 기록 정리'에서 앱이 모르는 형식의 글(원본 직접 편집 등)이 있는 파일을 지우지 않기 위한 안전장치.
-  static bool hasOnlyStatusContent(String content) {
-    var inStatus = false;
-    for (final raw in content.split('\n')) {
-      final l = raw.trim();
-      if (l.isEmpty || l.startsWith('[//]: # (')) continue;
-      if (l == '---' || (l.startsWith('# ') && !l.startsWith('## '))) {
-        inStatus = false;
-        continue;
-      }
-      if (l == '## 현황' || l.startsWith('## 현황 (')) {
-        inStatus = true;
-        continue;
-      }
-      if (inStatus && l.startsWith('- ')) continue;
-      return false;
-    }
-    return true;
-  }
-
   // ── 쓰기 ──────────────────────────────────────────────
 
   static String serializeEntry(MemoEntry entry) {
