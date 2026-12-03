@@ -13,9 +13,9 @@ permalink: /features/settings/
 |:---:|:---:|:---:|
 | ![설정 (위)]({{ site.baseurl }}/assets/img/app-settings-1.jpg){: width="230" } | ![설정 (가운데)]({{ site.baseurl }}/assets/img/app-settings-2.jpg){: width="230" } | ![설정 (아래)]({{ site.baseurl }}/assets/img/app-settings-3.jpg){: width="230" } |
 
-| 동영상 모드 | 어종 목록 관리 | 권한 점검 |
+| 동영상 모드 | 물때 알림 | 권한 점검 |
 |:---:|:---:|:---:|
-| ![동영상 모드]({{ site.baseurl }}/assets/img/app-settings-video.jpg){: width="230" } | ![어종 목록 관리]({{ site.baseurl }}/assets/img/app-settings-species.jpg){: width="230" } | ![권한 점검]({{ site.baseurl }}/assets/img/app-settings-permissions.jpg){: width="230" } |
+| ![동영상 모드]({{ site.baseurl }}/assets/img/app-settings-video.jpg){: width="230" } | ![물때 알림]({{ site.baseurl }}/assets/img/app-settings-tide.jpg){: width="230" } | ![권한 점검]({{ site.baseurl }}/assets/img/app-settings-permissions.jpg){: width="230" } |
 
 
 | 구역 | 항목 | 설명 |
@@ -33,6 +33,7 @@ permalink: /features/settings/
 | | 블루투스 버튼 연동 | 리모컨·이어폰 버튼 지정, 워치와 함께 쓸 때(워치 앱 연결 중 쉬기/계속 켜기) → [조과 카운터]({{ site.baseurl }}/features/counter/#워치-앱과-함께-쓸-때) |
 | | 조과 카운트 효과(음성/진동) | 추임새·마릿수 음성, 진동 |
 | | 홈화면 바로가기 | 홈 화면 카운터 아이콘 만들기 |
+| **물때** | 물때 알림 | 메뉴 옆 스위치로 켜기(24시간 뒤 자동으로 꺼짐), 만조·간조·일출·일몰·알림 시각·기준 관측소 → [물때]({{ site.baseurl }}/features/tide/#물때-알림) |
 | **워치** | 워치 앱 설정 | → [워치 설정]({{ site.baseurl }}/watch/settings/) |
 | **About** | 사용 설명서 | 이 설명서를 웹 브라우저로 엽니다 *(3.15 다음 업데이트부터)* |
 | | 버전 | 설치된 앱 버전 |
