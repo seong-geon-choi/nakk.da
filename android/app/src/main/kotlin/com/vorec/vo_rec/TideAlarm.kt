@@ -28,6 +28,9 @@ import org.json.JSONObject
 object TideAlarm {
     private const val PREFS = "tide_alarm"
     private const val KEY_ITEMS = "items"
+    private const val KEY_LAST_FIRED = "last_fired_at" // 이미 띄운 알림의 가장 늦은 예정 시각
+    /** 창 알람(10분)이라 예정 시각이 지나도 아직 안 울렸을 수 있어, 이만큼 지난 것까지 기다린다. */
+    private const val PENDING_MS = 10 * 60 * 1000L
     private const val CHANNEL_ID = "nakkda_tide_alarm_channel"
     private const val REQUEST_CODE = 7301
     private const val NOTIFICATION_BASE_ID = 7400
@@ -41,8 +44,12 @@ object TideAlarm {
         MethodChannel(messenger, "nakkda/tide_alarm").setMethodCallHandler { call, result ->
             when (call.method) {
                 "schedule" -> {
-                    val items = call.argument<String>("items") ?: "[]"
-                    prefs(ctx).edit().putString(KEY_ITEMS, items).apply()
+                    // 이미 띄운 알림은 빼고 저장(다시 예약해도 같은 알림이 두 번 오지 않게).
+                    val lastFired = prefs(ctx).getLong(KEY_LAST_FIRED, 0L)
+                    val arr = try { JSONArray(call.argument<String>("items") ?: "[]") } catch (_: Exception) { JSONArray() }
+                    val keep = (0 until arr.length()).map { arr.getJSONObject(it) }
+                        .filter { it.optLong("at") > lastFired }
+                    prefs(ctx).edit().putString(KEY_ITEMS, JSONArray(keep).toString()).apply()
                     scheduleNext(ctx)
                     result.success(null)
                 }
@@ -56,17 +63,20 @@ object TideAlarm {
         }
     }
 
-    /** 저장된 목록에서 지금 이후 가장 가까운 알림 하나를 건다(없으면 해제). */
+    /**
+     * 저장된 목록에서 가장 가까운 알림 하나를 건다(없으면 해제).
+     * 예정 시각이 막 지났는데 아직 안 울린 것(창 알람 지연 중 다시 예약된 경우)은 곧바로 울린다.
+     */
     fun scheduleNext(ctx: Context) {
         val am = alarmManager(ctx)
         val pi = pendingIntent(ctx)
         val now = System.currentTimeMillis()
-        val next = load(ctx).firstOrNull { it.optLong("at") > now }
+        val next = load(ctx).firstOrNull { it.optLong("at") > now - PENDING_MS }
         if (next == null) {
             am.cancel(pi)
             return
         }
-        val at = next.optLong("at")
+        val at = maxOf(next.optLong("at"), now + 1000L)
         val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
         try {
             if (exact) {
@@ -87,15 +97,26 @@ object TideAlarm {
         val due = all.filter { it.optLong("at") <= now + 10 * 60 * 1000L }
         val rest = all.filter { it.optLong("at") > now + 10 * 60 * 1000L }
         due.filter { now - it.optLong("at") <= STALE_MS }.forEach { notify(ctx, it) }
-        prefs(ctx).edit().putString(KEY_ITEMS, JSONArray(rest).toString()).apply()
+        val lastFired = maxOf(
+            prefs(ctx).getLong(KEY_LAST_FIRED, 0L),
+            due.maxOfOrNull { it.optLong("at") } ?: 0L
+        )
+        prefs(ctx).edit()
+            .putString(KEY_ITEMS, JSONArray(rest).toString())
+            .putLong(KEY_LAST_FIRED, lastFired)
+            .apply()
         scheduleNext(ctx)
     }
 
     private fun notify(ctx: Context, item: JSONObject) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // 중요도 높음: 화면 위 팝업 + 기본 알림음. 진동도 켜 둔다(시끄러운 현장 대비).
+            // 채널 설정은 처음 만들 때만 적용되고, 이후엔 휴대폰 설정 › 알림에서 사용자가 바꾼다.
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "물때 알림", NotificationManager.IMPORTANCE_HIGH)
+                NotificationChannel(CHANNEL_ID, "물때 알림", NotificationManager.IMPORTANCE_HIGH).apply {
+                    enableVibration(true)
+                }
             )
         }
         val open = PendingIntent.getActivity(

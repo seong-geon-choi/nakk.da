@@ -107,23 +107,51 @@ class TideStationPref {
   }
 }
 
-/// 물때 알림 예약. 앞으로 [_days]일치 알림 목록을 만들어 네이티브(AlarmManager)에 넘긴다.
-/// 네이티브는 목록을 저장해 두고 하나씩 울리며, 재부팅 뒤에도 이어 간다.
-/// 목록은 앱을 열 때마다 새로 만든다(앱을 [_days]일 넘게 안 열면 알림이 끝난다).
+/// 물때 알림 예약. 알림을 켜거나 설정(항목·시각·관측소)을 바꾼 때부터 [_active] 동안의
+/// 알림 목록을 만들어 네이티브(AlarmManager)에 넘긴다. 네이티브는 목록을 저장해 두고
+/// 하나씩 울리며, 재부팅 뒤에도 이어 간다. 기간이 지나면 알림 설정이 저절로 꺼진다.
+/// 앱을 열 때 다시 만드는 목록은 남은 기간 안에서만(기간을 늘리지 않음).
 class TideAlarmService {
   static const _channel = MethodChannel('nakkda/tide_alarm');
-  static const _days = 30;
+  static const _fromKey = 'tide_alarm_from'; // 기간 시작(설정을 바꾼 시각, ms)
+  static const _active = Duration(hours: 24);
+  static const _days = 3; // 24시간 + 최대 1시간 전 알림을 덮는 날 수
 
-  static Future<void> reschedule({double? lat, double? lng}) async {
+  /// 알림이 켜져 있으면 끝나는 시각, 아니면 null. 기간이 지났으면 설정을 끈다.
+  static Future<DateTime?> activeUntil() async {
+    final settings = await TideAlarmSettings.load();
+    if (!settings.enabled) return null;
+    final p = await SharedPreferences.getInstance();
+    final from = p.getInt(_fromKey);
+    if (from == null) return null;
+    final until = DateTime.fromMillisecondsSinceEpoch(from).add(_active);
+    if (!DateTime.now().isBefore(until)) {
+      await settings.copyWith(enabled: false).save();
+      return null;
+    }
+    return until;
+  }
+
+  /// [restart]면 지금부터 24시간을 새로 시작한다(켜기·설정 변경 때).
+  static Future<void> reschedule({
+    double? lat,
+    double? lng,
+    bool restart = false,
+  }) async {
     try {
+      final p = await SharedPreferences.getInstance();
+      if (restart || p.getInt(_fromKey) == null) {
+        await p.setInt(_fromKey, DateTime.now().millisecondsSinceEpoch);
+      }
+      final until = await activeUntil();
       final settings = await TideAlarmSettings.load();
-      if (!settings.enabled ||
+      if (until == null ||
           !(settings.high || settings.low || settings.sunrise || settings.sunset)) {
         await _channel.invokeMethod('cancel');
         return;
       }
       final station = await TideStationPref.load(lat: lat, lng: lng);
-      final items = await _buildItems(settings, station);
+      final items = await _buildItems(settings, station, until);
       await _channel.invokeMethod('schedule', {'items': jsonEncode(items)});
     } catch (_) {/* best-effort: 실패해도 앱 동작엔 영향 없음 */}
   }
@@ -131,6 +159,7 @@ class TideAlarmService {
   static Future<List<Map<String, dynamic>>> _buildItems(
     TideAlarmSettings s,
     TideStation station,
+    DateTime until,
   ) async {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -139,7 +168,10 @@ class TideAlarmService {
 
     void add(String kind, DateTime at, String detail) {
       final fire = at.subtract(lead);
-      if (!fire.isAfter(now)) return;
+      // 막 지난 것(10분 이내)도 넘긴다 — 창 알람이 아직 안 울렸을 수 있음.
+      // 이미 띄운 알림은 네이티브가 걸러 낸다.
+      if (!fire.isAfter(now.subtract(const Duration(minutes: 10)))) return;
+      if (fire.isAfter(until)) return; // 24시간 기간 밖
       final when = s.leadMin == 0 ? '' : ' ${_leadLabel(s.leadMin)}';
       items.add({
         'at': fire.millisecondsSinceEpoch,

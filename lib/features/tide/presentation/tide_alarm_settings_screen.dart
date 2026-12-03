@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../../location/presentation/location_provider.dart';
+import '../data/astro_calc.dart';
 import '../data/tide_alarm_service.dart';
+import '../data/tide_service.dart';
 import '../domain/models/tide_station.dart';
 import 'station_picker.dart';
 
-/// 설정 › 물때 알림: 전체 켜기/끄기 + 만조·간조·일출·일몰 선택 + 몇 분 전 + 기준 관측소.
+/// 설정 › 물때 알림 상세: 만조·간조·일출·일몰 선택 + 몇 분 전 + 기준 관측소.
+/// 전체 켜기/끄기는 설정 화면의 메뉴 옆 스위치에서 한다.
 class TideAlarmSettingsScreen extends ConsumerStatefulWidget {
   const TideAlarmSettingsScreen({super.key});
 
@@ -20,6 +22,8 @@ class _TideAlarmSettingsScreenState
     extends ConsumerState<TideAlarmSettingsScreen> {
   TideAlarmSettings? _s;
   TideStation? _station;
+  // 기준 관측소의 오늘 시각(체크 항목 옆 괄호 표시): 만조·간조·일출·일몰
+  String? _highTimes, _lowTimes, _sunrise, _sunset;
 
   @override
   void initState() {
@@ -37,7 +41,54 @@ class _TideAlarmSettingsScreenState
       _s = s;
       _station = st;
     });
+    _loadTimes(st);
   }
+
+  /// 오늘 그 관측소의 만조·간조(CDN에 있을 때)와 일출·일몰 시각을 읽어 둔다.
+  Future<void> _loadTimes(TideStation st) async {
+    final now = DateTime.now();
+    final key =
+        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+    final rs = sunRiseSet(now, st.latitude, st.longitude);
+    String hm(DateTime? d) => d == null
+        ? '-'
+        : '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    setState(() {
+      _sunrise = hm(rs.rise);
+      _sunset = hm(rs.set);
+      _highTimes = null;
+      _lowTimes = null;
+    });
+    final month = await TideService().getMonthTides(st.code, now.year, now.month);
+    final evs = month[key] ?? const <TideEvent>[];
+    String join(String type) {
+      final t = [for (final e in evs) if (e.type == type) e.time];
+      return t.isEmpty ? '-' : t.join(', ');
+    }
+
+    if (!mounted || _station?.code != st.code) return;
+    setState(() {
+      _highTimes = join('만조');
+      _lowTimes = join('간조');
+    });
+  }
+
+  // 체크 항목 제목: '만조 (05:12, 17:40)'처럼 오늘 시각을 괄호로
+  Widget _title(String label, String? times) => Text.rich(TextSpan(
+        text: label,
+        children: [
+          if (times != null)
+            TextSpan(
+              text: '  ($times)',
+              style: TextStyle(
+                  fontSize: 13,
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.6)),
+            ),
+        ],
+      ));
 
   Future<void> _apply(TideAlarmSettings s) async {
     setState(() => _s = s);
@@ -47,18 +98,8 @@ class _TideAlarmSettingsScreenState
 
   Future<void> _reschedule() async {
     final loc = ref.read(locationProvider.notifier).cached;
-    await TideAlarmService.reschedule(lat: loc?.latitude, lng: loc?.longitude);
-  }
-
-  Future<void> _toggle(bool on) async {
-    if (on && !await Permission.notification.isGranted) {
-      final r = await Permission.notification.request();
-      if (!r.isGranted && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('알림 권한이 없어 물때 알림을 보낼 수 없습니다. 설정에서 알림을 허용해 주세요.')));
-      }
-    }
-    await _apply(_s!.copyWith(enabled: on));
+    await TideAlarmService.reschedule(
+        lat: loc?.latitude, lng: loc?.longitude, restart: true);
   }
 
   Future<void> _changeStation() async {
@@ -74,6 +115,7 @@ class _TideAlarmSettingsScreenState
     if (picked == null || !mounted) return;
     await TideStationPref.save(picked);
     setState(() => _station = picked);
+    _loadTimes(picked);
     await _reschedule();
   }
 
@@ -89,45 +131,36 @@ class _TideAlarmSettingsScreenState
               top: false,
               child: ListView(
                 children: [
-                  SwitchListTile(
-                    secondary: const Icon(Icons.notifications_active_outlined),
-                    title: const Text('물때 알림'),
-                    subtitle: const Text('선택한 관측소의 만조·간조, 일출·일몰 전에 알림'),
-                    value: s.enabled,
-                    onChanged: _toggle,
+                  ListTile(
+                    leading: Icon(Icons.info_outline, color: cs.primary),
+                    title: const Text(
+                      '물때 알림은 켜거나 설정을 바꾼 때부터 24시간 뒤 자동으로 꺼집니다.',
+                      style: TextStyle(fontSize: 13),
+                    ),
                   ),
                   const Divider(height: 1),
                   CheckboxListTile(
-                    title: const Text('만조'),
+                    title: _title('만조', _highTimes),
                     value: s.high,
-                    onChanged: s.enabled
-                        ? (v) => _apply(s.copyWith(high: v ?? false))
-                        : null,
+                    onChanged: (v) => _apply(s.copyWith(high: v ?? false)),
                   ),
                   CheckboxListTile(
-                    title: const Text('간조'),
+                    title: _title('간조', _lowTimes),
                     value: s.low,
-                    onChanged: s.enabled
-                        ? (v) => _apply(s.copyWith(low: v ?? false))
-                        : null,
+                    onChanged: (v) => _apply(s.copyWith(low: v ?? false)),
                   ),
                   CheckboxListTile(
-                    title: const Text('일출'),
+                    title: _title('일출', _sunrise),
                     value: s.sunrise,
-                    onChanged: s.enabled
-                        ? (v) => _apply(s.copyWith(sunrise: v ?? false))
-                        : null,
+                    onChanged: (v) => _apply(s.copyWith(sunrise: v ?? false)),
                   ),
                   CheckboxListTile(
-                    title: const Text('일몰'),
+                    title: _title('일몰', _sunset),
                     value: s.sunset,
-                    onChanged: s.enabled
-                        ? (v) => _apply(s.copyWith(sunset: v ?? false))
-                        : null,
+                    onChanged: (v) => _apply(s.copyWith(sunset: v ?? false)),
                   ),
                   const Divider(height: 1),
                   ListTile(
-                    enabled: s.enabled,
                     leading: const Icon(Icons.timer_outlined),
                     title: const Text('알림 시각'),
                     trailing: DropdownButton<int>(
@@ -140,15 +173,12 @@ class _TideAlarmSettingsScreenState
                             child: Text(TideAlarmService.leadOptionLabel(m)),
                           ),
                       ],
-                      onChanged: s.enabled
-                          ? (v) {
-                              if (v != null) _apply(s.copyWith(leadMin: v));
-                            }
-                          : null,
+                      onChanged: (v) {
+                        if (v != null) _apply(s.copyWith(leadMin: v));
+                      },
                     ),
                   ),
                   ListTile(
-                    enabled: s.enabled,
                     leading: const Icon(Icons.place_outlined),
                     title: const Text('기준 관측소'),
                     subtitle: const Text('물때 달력 위에서 바꿔도 같이 바뀝니다'),
@@ -159,12 +189,12 @@ class _TideAlarmSettingsScreenState
                         const Icon(Icons.chevron_right),
                       ],
                     ),
-                    onTap: s.enabled ? _changeStation : null,
+                    onTap: _changeStation,
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                     child: Text(
-                      '앞으로 30일치 알림을 예약하고, 앱을 열 때마다 새로 맞춥니다. '
+                      '괄호 안은 기준 관측소의 오늘 시각입니다. 출조할 때마다 다시 켜 주세요. '
                       '절전 상태에서는 알림이 몇 분 늦을 수 있습니다.',
                       style: TextStyle(
                           fontSize: 12,

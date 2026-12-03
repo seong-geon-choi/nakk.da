@@ -1,10 +1,12 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../domain/models/tide_station.dart';
 import '../data/tide_station_data.dart';
 
 /// 조석 관측소 선택기. 현장 좌표([lat],[lng]) 기준 가까운 순으로 정렬해 보여주고,
 /// 이름 검색으로 좁힐 수 있다. 선택하면 그 [TideStation]을 돌려준다(취소 시 null).
+/// ☆를 눌러 즐겨찾기한 관측소는 맨 위에 모인다(즐겨찾기끼리도 가까운 순).
 class StationPicker {
   static Future<TideStation?> show(
     BuildContext context, {
@@ -40,8 +42,10 @@ class _StationPickerSheet extends StatefulWidget {
 }
 
 class _StationPickerSheetState extends State<_StationPickerSheet> {
+  static const _favKey = 'tide_station_favorites';
   late final List<_StationDist> _sorted;
   String _query = '';
+  Set<String> _favs = {}; // 즐겨찾기 관측소 코드
 
   @override
   void initState() {
@@ -51,6 +55,18 @@ class _StationPickerSheetState extends State<_StationPickerSheet> {
             s, _haversine(widget.lat, widget.lng, s.latitude, s.longitude)))
         .toList()
       ..sort((a, b) => a.distanceKm.compareTo(b.distanceKm));
+    SharedPreferences.getInstance().then((p) {
+      final favs = p.getStringList(_favKey) ?? const [];
+      if (mounted) setState(() => _favs = favs.toSet());
+    });
+  }
+
+  Future<void> _toggleFav(String code) async {
+    setState(() {
+      if (!_favs.remove(code)) _favs.add(code);
+    });
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList(_favKey, _favs.toList());
   }
 
   @override
@@ -58,8 +74,13 @@ class _StationPickerSheetState extends State<_StationPickerSheet> {
     final mq = MediaQuery.of(context);
     final cs = Theme.of(context).colorScheme;
     final q = _query.trim();
-    final list =
+    final found =
         q.isEmpty ? _sorted : _sorted.where((e) => e.station.name.contains(q)).toList();
+    // 즐겨찾기 먼저(각각 가까운 순 유지)
+    final list = [
+      ...found.where((e) => _favs.contains(e.station.code)),
+      ...found.where((e) => !_favs.contains(e.station.code)),
+    ];
     return Padding(
       padding: EdgeInsets.only(bottom: mq.viewInsets.bottom + mq.padding.bottom),
       child: Container(
@@ -83,7 +104,7 @@ class _StationPickerSheetState extends State<_StationPickerSheet> {
             ),
             Text('관측소 선택', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
-            Text('가까운 순 · 조석/조위를 선택한 관측소 기준으로 다시 불러옵니다',
+            Text('즐겨찾기(★) 먼저, 가까운 순 · 조석/조위를 선택한 관측소 기준으로 다시 불러옵니다',
                 style: TextStyle(
                     fontSize: 12, color: cs.onSurface.withValues(alpha: 0.6))),
             const SizedBox(height: 10),
@@ -123,10 +144,32 @@ class _StationPickerSheetState extends State<_StationPickerSheet> {
                             size: 20,
                           ),
                           title: Text(e.station.name),
-                          trailing: Text('${e.distanceKm.toStringAsFixed(1)}km',
-                              style: TextStyle(
-                                  fontSize: 13,
-                                  color: cs.onSurface.withValues(alpha: 0.6))),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text('${e.distanceKm.toStringAsFixed(1)}km',
+                                  style: TextStyle(
+                                      fontSize: 13,
+                                      color:
+                                          cs.onSurface.withValues(alpha: 0.6))),
+                              IconButton(
+                                icon: Icon(
+                                  _favs.contains(e.station.code)
+                                      ? Icons.star
+                                      : Icons.star_border,
+                                  color: _favs.contains(e.station.code)
+                                      ? Colors.amber.shade700
+                                      : cs.onSurfaceVariant,
+                                  size: 22,
+                                ),
+                                tooltip: _favs.contains(e.station.code)
+                                    ? '즐겨찾기 해제'
+                                    : '즐겨찾기',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _toggleFav(e.station.code),
+                              ),
+                            ],
+                          ),
                           onTap: () => Navigator.of(context).pop(e.station),
                         );
                       },

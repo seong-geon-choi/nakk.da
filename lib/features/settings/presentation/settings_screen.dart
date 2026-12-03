@@ -22,6 +22,8 @@ import '../../../core/services/catch_log_service.dart';
 import '../../../core/services/video_tools.dart';
 import '../../../core/widgets/ad_banner_slot.dart';
 import '../../permission/presentation/permission_center.dart';
+import '../../location/presentation/location_provider.dart';
+import '../../tide/data/tide_alarm_service.dart';
 import '../../tide/presentation/tide_alarm_settings_screen.dart';
 import '../../permission/presentation/permission_items.dart';
 
@@ -41,6 +43,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
   bool _btEnabled = false;
   bool _mediaOffWithWatch = true; // 워치 앱 연결 시 블루투스 버튼 연동(미디어 세션) 끄기
   bool _soundEnabled = false;
+  bool _tideAlarmOn = false; // 물때 알림 전체 켜기/끄기(메뉴 옆 스위치)
+  DateTime? _tideAlarmUntil; // 켠(바꾼) 때부터 24시간 — 끝나는 시각
   // 동영상 모드(일반/블랙박스)와 블랙박스 저장 길이(분) — 네이티브 설정(워치와 동기화).
   bool _blackbox = false;
   int _bbMinutes = 2;
@@ -52,13 +56,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     _loadToggleStates();
   }
 
+  /// 물때 알림 전체 켜기/끄기. 켤 때 알림 권한이 없으면 요청한다.
+  Future<void> _setTideAlarm(bool on) async {
+    if (on && !await Permission.notification.isGranted) {
+      final r = await Permission.notification.request();
+      if (!r.isGranted && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('알림 권한이 없어 물때 알림을 보낼 수 없습니다. 설정에서 알림을 허용해 주세요.'),
+          ),
+        );
+      }
+    }
+    final s = await TideAlarmSettings.load();
+    await s.copyWith(enabled: on).save();
+    if (mounted) setState(() => _tideAlarmOn = on);
+    final loc = ref.read(locationProvider.notifier).cached;
+    await TideAlarmService.reschedule(
+      lat: loc?.latitude,
+      lng: loc?.longitude,
+      restart: true,
+    );
+    final until = await TideAlarmService.activeUntil();
+    if (mounted) setState(() => _tideAlarmUntil = until);
+  }
+
   Future<void> _loadToggleStates() async {
     final bt = await BtRemoteService.getEnabled();
     final mediaOff = await BtRemoteService.getMediaOffWithWatch();
     final snd = await BtRemoteService.getSoundEnabled();
     final video = await VideoTools.settings();
+    final tideUntil = await TideAlarmService.activeUntil(); // 24시간 지났으면 꺼짐
     if (!mounted) return;
     setState(() {
+      _tideAlarmOn = tideUntil != null;
+      _tideAlarmUntil = tideUntil;
       _btEnabled = bt;
       _mediaOffWithWatch = mediaOff;
       _soundEnabled = snd;
@@ -100,79 +132,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
           child: ListView(
           padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
           children: [
-            // ── 표시 섹션 ─────────────────────────────
-            const _SectionHeader(label: '표시'),
-            ListTile(
-              leading: const Icon(Icons.phishing),
-              title: const Text('메모 입력 항목'),
-              subtitle: Text(switch (settings.memoComplexity) {
-                MemoComplexity.simpleFishing => '낚시(최소): 현장정보 + 메모(조과)',
-                MemoComplexity.complexFishing =>
-                  '낚시(상세): + 태클·선사 정보',
-                MemoComplexity.general => '일반메모: 어종·길이 제외',
-              }),
-              trailing: DropdownButton<MemoComplexity>(
-                value: settings.memoComplexity,
-                underline: const SizedBox.shrink(),
-                items: const [
-                  DropdownMenuItem(
-                      value: MemoComplexity.simpleFishing,
-                      child: Text('낚시(최소)')),
-                  DropdownMenuItem(
-                      value: MemoComplexity.complexFishing,
-                      child: Text('낚시(상세)')),
-                  DropdownMenuItem(
-                      value: MemoComplexity.general, child: Text('일반메모')),
-                ],
-                onChanged: (v) {
-                  if (v != null) {
-                    ref.read(settingsProvider.notifier).updateMemoComplexity(v);
-                  }
-                },
-              ),
-            ),
-
-            // ── 어종 섹션 ─────────────────────────────
-            const _SectionHeader(label: '어종'),
-            SwitchListTile(
-              contentPadding: _kNoChevronPadding,
-              secondary: const Icon(Icons.cloud_upload_outlined),
-              title: const Text('AI 학습용 사진 제공'),
-              subtitle: const Text(
-                  '확정한 어종 사진을 익명으로 업로드해 인식 개선에 사용(옵트인)\n켜면 사진 추가 시 어종 추천 기능도 사용할 수 있습니다'),
-              value: settings.contributeImages,
-              onChanged: (v) async {
-                if (v) {
-                  final ok = await showDialog<bool>(
-                    context: context,
-                    builder: (dctx) => AlertDialog(
-                      title: const Text('AI 학습용 사진 제공 동의'),
-                      content: const Text(
-                        '메모에 어종을 확정해 저장할 때, 그 사진과 어종 이름을 익명으로 '
-                        '개발자 서버에 전송해 어종 인식 정확도 개선에만 사용합니다.\n\n'
-                        '• 위치정보(EXIF GPS)는 제거 후 전송됩니다\n'
-                        '• 사진은 512px로 축소되어 전송됩니다\n'
-                        '• 계정·개인 식별정보는 전송하지 않습니다\n'
-                        '• 언제든 이 설정을 꺼서 중단할 수 있습니다',
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(dctx).pop(false),
-                          child: const Text('취소'),
-                        ),
-                        FilledButton(
-                          onPressed: () => Navigator.of(dctx).pop(true),
-                          child: const Text('동의'),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (ok != true) return;
-                }
-                ref.read(settingsProvider.notifier).updateContributeImages(v);
-              },
-            ),
-
             // ── 사진 워터마크 섹션 ───────────────────────
             const _SectionHeader(label: '사진 워터마크'),
             ListTile(
@@ -327,25 +286,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             // ── 고급 섹션 ─────────────────────────────
             // (저장 위치 변경은 '권한 점검' 화면으로 이동)
             const _SectionHeader(label: '고급'),
-            SwitchListTile(
-              contentPadding: _kNoChevronPadding,
-              secondary: const Icon(Icons.add_location_alt_outlined),
-              title: const Text('현장 정보 추가 버튼 표시'),
-              subtitle: const Text('메인 화면 하단에 현장 정보 추가 버튼을 표시합니다'),
-              value: settings.showLocationButton,
-              onChanged: (v) =>
-                  ref.read(settingsProvider.notifier).updateShowLocationButton(v),
-            ),
-            ListTile(
-              leading: const Icon(Icons.set_meal_outlined),
-              title: const Text('어종 목록 관리'),
-              subtitle: Text(
-                  '${settings.visibleFishSpecies.length}/${settings.fishSpecies.length} (선택가능/자동인식)'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const _FishSpeciesSubScreen()),
-              ),
-            ),
             ListTile(
               leading: const Icon(Icons.edit_document),
               title: const Text('메모 원본 수정하기'),
@@ -376,17 +316,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               ),
               trailing: const Icon(Icons.edit_outlined),
               onTap: () => _editCatchQuickSpecies(context, ref),
-            ),
-            SwitchListTile(
-              contentPadding: _kNoChevronPadding,
-              secondary: const Icon(Icons.play_circle_outline),
-              title: const Text('앱 실행 시 카운터 자동 시작'),
-              subtitle: const Text(
-                  '앱을 열면 조과 카운터 세션을 자동 시작합니다 · 워치·리모컨으로 바로 기록 (알림·위치가 동작)'),
-              value: settings.autoStartCounterOnLaunch,
-              onChanged: (v) => ref
-                  .read(settingsProvider.notifier)
-                  .updateAutoStartCounterOnLaunch(v),
             ),
             ListTile(
               leading: const Icon(Icons.settings_remote_outlined),
@@ -457,11 +386,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             ListTile(
               leading: const Icon(Icons.notifications_active_outlined),
               title: const Text('물때 알림'),
-              subtitle: const Text('만조·간조·일출·일몰 전에 알림'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => const TideAlarmSettingsScreen(),
-              )),
+                subtitle: Text(
+                  _tideAlarmOn && _tideAlarmUntil != null
+                      ? '${_tideAlarmUntil!.month}/${_tideAlarmUntil!.day} '
+                            '${_tideAlarmUntil!.hour.toString().padLeft(2, '0')}:'
+                            '${_tideAlarmUntil!.minute.toString().padLeft(2, '0')}에 자동으로 꺼집니다(켜거나 바꾼 때부터 24시간)'
+                      : '만조·간조·일출·일몰 전에 알림 · 켜면 24시간 뒤 자동으로 꺼집니다',
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Switch(
+                      value: _tideAlarmOn,
+                      onChanged: (v) => _setTideAlarm(v),
+                    ),
+                    const Icon(Icons.chevron_right),
+                  ],
+                ),
+                onTap: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const TideAlarmSettingsScreen(),
+                    ),
+                  );
+                  _loadToggleStates();
+                },
             ),
 
             const SizedBox(height: 16),
@@ -2386,6 +2335,116 @@ class _DevMenuSubScreen extends ConsumerWidget {
             value: adsEnabled,
             onChanged: (v) => notifier.updateAdsEnabled(v),
           ),
+          const Divider(),
+          // 일반 설정에서 옮겨 온 항목(자주 쓰지 않는 설정)
+          if (settings != null) ...[
+            ListTile(
+              leading: const Icon(Icons.phishing),
+              title: const Text('메모 입력 항목'),
+              subtitle: Text(switch (settings.memoComplexity) {
+                MemoComplexity.simpleFishing => '낚시(최소): 현장정보 + 메모(조과)',
+                MemoComplexity.complexFishing => '낚시(상세): + 태클·선사 정보',
+                MemoComplexity.general => '일반메모: 어종·길이 제외',
+              }),
+              trailing: DropdownButton<MemoComplexity>(
+                value: settings.memoComplexity,
+                underline: const SizedBox.shrink(),
+                items: const [
+                  DropdownMenuItem(
+                    value: MemoComplexity.simpleFishing,
+                    child: Text('낚시(최소)'),
+                  ),
+                  DropdownMenuItem(
+                    value: MemoComplexity.complexFishing,
+                    child: Text('낚시(상세)'),
+                  ),
+                  DropdownMenuItem(
+                    value: MemoComplexity.general,
+                    child: Text('일반메모'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) {
+                    ref.read(settingsProvider.notifier).updateMemoComplexity(v);
+                  }
+                },
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: _kNoChevronPadding,
+              secondary: const Icon(Icons.cloud_upload_outlined),
+              title: const Text('AI 학습용 사진 제공'),
+              subtitle: const Text(
+                '확정한 어종 사진을 익명으로 업로드해 인식 개선에 사용(옵트인)\n켜면 사진 추가 시 어종 추천 기능도 사용할 수 있습니다',
+              ),
+              value: settings.contributeImages,
+              onChanged: (v) async {
+                if (v) {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (dctx) => AlertDialog(
+                      title: const Text('AI 학습용 사진 제공 동의'),
+                      content: const Text(
+                        '메모에 어종을 확정해 저장할 때, 그 사진과 어종 이름을 익명으로 '
+                        '개발자 서버에 전송해 어종 인식 정확도 개선에만 사용합니다.\n\n'
+                        '• 위치정보(EXIF GPS)는 제거 후 전송됩니다\n'
+                        '• 사진은 512px로 축소되어 전송됩니다\n'
+                        '• 계정·개인 식별정보는 전송하지 않습니다\n'
+                        '• 언제든 이 설정을 꺼서 중단할 수 있습니다',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(dctx).pop(false),
+                          child: const Text('취소'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.of(dctx).pop(true),
+                          child: const Text('동의'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
+                }
+                ref.read(settingsProvider.notifier).updateContributeImages(v);
+              },
+            ),
+            SwitchListTile(
+              contentPadding: _kNoChevronPadding,
+              secondary: const Icon(Icons.add_location_alt_outlined),
+              title: const Text('현장 정보 추가 버튼 표시'),
+              subtitle: const Text('메인 화면 하단에 현장 정보 추가 버튼을 표시합니다'),
+              value: settings.showLocationButton,
+              onChanged: (v) => ref
+                  .read(settingsProvider.notifier)
+                  .updateShowLocationButton(v),
+            ),
+            ListTile(
+              leading: const Icon(Icons.set_meal_outlined),
+              title: const Text('어종 목록 관리'),
+              subtitle: Text(
+                '${settings.visibleFishSpecies.length}/${settings.fishSpecies.length} (선택가능/자동인식)',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const _FishSpeciesSubScreen(),
+                ),
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: _kNoChevronPadding,
+              secondary: const Icon(Icons.play_circle_outline),
+              title: const Text('앱 실행 시 카운터 자동 시작'),
+              subtitle: const Text(
+                '앱을 열면 조과 카운터 세션을 자동 시작합니다 · 워치·리모컨으로 바로 기록 (알림·위치가 동작)',
+              ),
+              value: settings.autoStartCounterOnLaunch,
+              onChanged: (v) => ref
+                  .read(settingsProvider.notifier)
+                  .updateAutoStartCounterOnLaunch(v),
+            ),
+          ],
           const Divider(),
           // 마스터 토글은 스위치에만 반응. 행을 탭하면 상세 설정 화면으로 이동.
           ListTile(

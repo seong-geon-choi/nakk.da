@@ -21,11 +21,15 @@ class LocationStatusCard extends StatelessWidget {
   /// 물때 팝업에 '물때 달력' 버튼을 보일지(달력 안에서 연 팝업은 false).
   final bool showCalendarButton;
 
+  /// 물때 팝업 맨 아래에 덧붙일 위젯(물때 달력: 조위·시간당 조과 그래프).
+  final Widget? popupFooter;
+
   const LocationStatusCard({
     super.key,
     required this.status,
     this.onStationChanged,
     this.showCalendarButton = true,
+    this.popupFooter,
   });
 
   /// 물때 팝업만 띄운다(물때 달력에서 날짜를 눌렀을 때).
@@ -206,6 +210,10 @@ class LocationStatusCard extends StatelessWidget {
                 ],
                 const Divider(height: 16),
                 ..._tideRows(onSurface),
+                if (popupFooter != null) ...[
+                  const SizedBox(height: 8),
+                  popupFooter!,
+                ],
               ],
             ),
           ),

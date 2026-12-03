@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/services/watch_settings_service.dart';
+import '../../../core/widgets/catch_tide_chart.dart';
 import '../../../core/widgets/location_status_card.dart';
 import '../../file_list/domain/models/file_summary.dart';
 import '../../file_list/presentation/file_list_provider.dart';
@@ -57,6 +59,9 @@ class _TideCalendarViewState extends ConsumerState<TideCalendarView> {
   TideStation? _station;
   Map<String, List<TideEvent>> _tides = {};
   Map<String, List<int>> _catches = {}; // 'yyyyMMdd' → 24시간 마릿수
+  // 'yyyyMMdd' → 어종 → 기록 시각(물때 창의 조위·시간당 조과 그래프용)
+  Map<String, Map<String, List<DateTime>>> _catchTimes = {};
+  Map<String, Color> _counterColors = const {}; // 카운터 어종 → 워치 카운터 색
   bool _loading = false;
   int _loadToken = 0;
 
@@ -75,6 +80,9 @@ class _TideCalendarViewState extends ConsumerState<TideCalendarView> {
     if (!mounted) return;
     setState(() => _station = station);
     _load();
+    WatchSettingsService.counterColors().then((c) {
+      if (mounted) setState(() => _counterColors = c);
+    });
   }
 
   Future<void> _load() async {
@@ -96,14 +104,27 @@ class _TideCalendarViewState extends ConsumerState<TideCalendarView> {
     if (!mounted || token != _loadToken) return;
     setState(() {
       _tides = {...res[1], ...res[2], ...res[0]};
-      _catches = c;
+      _catchTimes = c;
+      _catches = {
+        for (final e in c.entries)
+          e.key: () {
+            final hours = List<int>.filled(24, 0);
+            for (final times in e.value.values) {
+              for (final t in times) {
+                hours[t.hour]++;
+              }
+            }
+            return hours;
+          }(),
+      };
       _loading = false;
     });
   }
 
-  /// 그 달 메모들에서 조과(어종) 기록 시각을 모아 날짜별 24시간 마릿수로 센다.
-  Future<Map<String, List<int>>> _loadCatches(DateTime month) async {
-    final out = <String, List<int>>{};
+  /// 그 달 메모들에서 조과(어종) 기록 시각을 날짜별·어종별로 모은다.
+  Future<Map<String, Map<String, List<DateTime>>>> _loadCatches(
+      DateTime month) async {
+    final out = <String, Map<String, List<DateTime>>>{};
     try {
       final settings = await ref.read(settingsProvider.future);
       final files = await ref.read(fileListProvider.future);
@@ -115,16 +136,14 @@ class _TideCalendarViewState extends ConsumerState<TideCalendarView> {
       };
       for (final d in days) {
         final file = await repo.loadDayFile(d, settings.savePath);
-        final hours = List<int>.filled(24, 0);
-        var any = false;
+        final bySpecies = <String, List<DateTime>>{};
         for (final b in file?.blocks ?? const []) {
           if (b is! MemoEntry) continue;
           final sp = b.fishSpecies?.trim();
           if (sp == null || sp.isEmpty) continue;
-          hours[b.timestamp.hour]++;
-          any = true;
+          bySpecies.putIfAbsent(sp, () => []).add(b.timestamp);
         }
-        if (any) out[_key(d)] = hours;
+        if (bySpecies.isNotEmpty) out[_key(d)] = bySpecies;
       }
     } catch (_) {/* 조과 막대는 부가 정보 — 실패해도 달력은 그대로 */}
     return out;
@@ -174,7 +193,8 @@ class _TideCalendarViewState extends ConsumerState<TideCalendarView> {
     _load();
     // 물때 알림도 새 관측소 기준으로 다시 예약
     final loc2 = ref.read(locationProvider.notifier).cached;
-    await TideAlarmService.reschedule(lat: loc2?.latitude, lng: loc2?.longitude);
+    await TideAlarmService.reschedule(
+        lat: loc2?.latitude, lng: loc2?.longitude, restart: true);
   }
 
   static String _key(DateTime d) =>
@@ -218,16 +238,28 @@ class _TideCalendarViewState extends ConsumerState<TideCalendarView> {
   void _showTide(DateTime day) {
     final station = _station;
     if (station == null) return;
+    final tides = _tides[_key(day)] ?? const <TideEvent>[];
+    final catches = _catchTimes[_key(day)] ?? const <String, List<DateTime>>{};
     final status = LocationStatus(
       timestamp: DateTime(day.year, day.month, day.day, 12),
       latitude: station.latitude,
       longitude: station.longitude,
       stationName: station.name,
       tideName: TideService.mulTaeOf(day),
-      tides: _tides[_key(day)] ?? const [],
+      tides: tides,
     );
-    LocationStatusCard(status: status, showCalendarButton: false)
-        .showTides(context);
+    // 지도 메뉴와 같은 '조위 · 시간당 조과' 그래프를 물때 정보 아래에 붙인다.
+    LocationStatusCard(
+      status: status,
+      showCalendarButton: false,
+      popupFooter: tides.isEmpty && catches.isEmpty
+          ? null
+          : CatchTideChart(
+              tides: tides,
+              catchesBySpecies: catches,
+              counterColors: _counterColors,
+            ),
+    ).showTides(context);
   }
 
   @override
@@ -559,13 +591,14 @@ class _DayCurvePainter extends CustomPainter {
     fill
       ..lineTo(size.width, size.height)
       ..close();
-    canvas.drawPath(fill, Paint()..color = color.withValues(alpha: 0.12));
+    // 배경처럼 옅게(글자·조과 막대가 먼저 보이도록)
+    canvas.drawPath(fill, Paint()..color = color.withValues(alpha: 0.06));
     canvas.drawPath(
         line,
         Paint()
-          ..color = color.withValues(alpha: 0.6)
+          ..color = color.withValues(alpha: 0.28)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.2);
+          ..strokeWidth = 1.0);
   }
 
   void _paintCatches(Canvas canvas, Size size, double top, double h) {
