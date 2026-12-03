@@ -2,6 +2,8 @@ import 'package:geocoding/geocoding.dart';
 
 Future<String?> reverseGeocode(double lat, double lng) async {
   try {
+    // 기기 언어와 상관없이 한국어 주소로(영어 기기에서 'Chungcheongnam-do ...'로 나오던 문제).
+    await setLocaleIdentifier('ko_KR');
     final placemarks = await placemarkFromCoordinates(lat, lng);
     if (placemarks.isEmpty) return null;
 
