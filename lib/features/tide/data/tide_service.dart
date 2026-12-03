@@ -38,6 +38,9 @@ class TideService {
   // 세션 메모리 캐시: 관측소코드 → 디코드된 관측소 파일 JSON
   static final Map<String, Map<String, dynamic>> _stationCache = {};
 
+  // 월 파일 세션 캐시: '<관측소>_<yyyyMM>' → 월 파일 JSON
+  static final Map<String, Map<String, dynamic>> _monthCache = {};
+
   /// [date]를 주면 그 날짜 기준(물때·만조/간조), 없으면 오늘 기준으로 조회한다.
   /// 수온은 해양 API 특성상 항상 현재값이다(과거 날짜엔 근사).
   /// [station]을 주면 그 관측소로, 없으면 좌표에서 가장 가까운 관측소로 조회한다
@@ -106,7 +109,10 @@ class TideService {
   // 음력일 기반 물때 계산 (서해/인천식 7물때 체계)
   // 음력 10일=1물 … 22일=13물, 23일=조금, 24일=무시, 25일=다시 1물.
   // 음력 16일(보름)=7물 사리, 음력 1일=7물 사리. (바다타임 인천 기준 검증)
-  String _calcMulTaeLabel(DateTime date) {
+  String _calcMulTaeLabel(DateTime date) => mulTaeOf(date);
+
+  /// 날짜의 물때 이름(음력 기반, 관측소와 무관). 물때 달력에서도 쓴다.
+  static String mulTaeOf(DateTime date) {
     final lunarDay =
         Solar.fromYmd(date.year, date.month, date.day).getLunar().getDay();
     final i = (lunarDay - 10) % 15; // Dart의 %는 음수 피제수에도 0~14 반환
@@ -141,6 +147,78 @@ class TideService {
       ));
     }
     return out;
+  }
+
+  /// [year]년 [month]월의 날짜별 만조/간조(키 'yyyyMMdd', 없는 날은 빠짐).
+  /// ① 오늘 전후 60일 관측소 파일 → ② CDN 월 파일(`data/m/<관측소>/<yyyyMM>.json`).
+  /// CDN에 없는 날은 비워 둔다(KHOA 직접 조회는 하지 않음 — 호출 한도 아낌).
+  Future<Map<String, List<TideEvent>>> getMonthTides(
+    String stationCode,
+    int year,
+    int month,
+  ) async {
+    final ym = '$year${month.toString().padLeft(2, '0')}';
+    final last = DateTime(year, month + 1, 0).day;
+    final keys = [
+      for (var d = 1; d <= last; d++) '$ym${d.toString().padLeft(2, '0')}'
+    ];
+    final out = <String, List<TideEvent>>{};
+
+    // ① 60일 창 파일(오늘 날짜로 확보 — 캐시가 신선하면 다운로드 없음)
+    if (_stationCache[stationCode] == null) {
+      await _loadCdnDay(stationCode, _dateStr(DateTime.now()));
+    }
+    final win = _stationCache[stationCode];
+    // ② 월 파일
+    final monthFile = await _loadMonthFile(stationCode, ym);
+    for (final k in keys) {
+      final ev = (win == null ? null : _eventsFromStation(win, k)) ??
+          (monthFile == null ? null : _eventsFromStation(monthFile, k));
+      if (ev != null && ev.isNotEmpty) out[k] = ev;
+    }
+
+    return out;
+  }
+
+  // 월 파일: 세션 캐시 → 기기 캐시(모든 날이 있거나 24h 이내면 그대로) → CDN. 없으면 null.
+  Future<Map<String, dynamic>?> _loadMonthFile(
+      String stationCode, String ym) async {
+    final cacheKey = '${stationCode}_$ym';
+    final mem = _monthCache[cacheKey];
+    if (mem != null) return mem;
+
+    final prefKey = 'tide_cdn_m_$cacheKey';
+    SharedPreferences? prefs;
+    Map<String, dynamic>? cached;
+    try {
+      prefs = await SharedPreferences.getInstance();
+      final str = prefs.getString(prefKey);
+      if (str != null) {
+        cached = jsonDecode(str) as Map<String, dynamic>;
+        final y = int.parse(ym.substring(0, 4));
+        final m = int.parse(ym.substring(4));
+        final full =
+            (cached['days'] as Map?)?.length == DateTime(y, m + 1, 0).day;
+        if (full || _isFresh(cached)) {
+          _monthCache[cacheKey] = cached;
+          return cached;
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final uri = Uri.parse('$_cdnBase/m/$stationCode/$ym.json');
+      final resp = await http.get(uri).timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final text = utf8.decode(resp.bodyBytes);
+        final j = jsonDecode(text) as Map<String, dynamic>;
+        _monthCache[cacheKey] = j;
+        await prefs?.setString(prefKey, text);
+        return j;
+      }
+    } catch (_) {}
+    if (cached != null) _monthCache[cacheKey] = cached;
+    return cached;
   }
 
   // 관측소 파일을 세션/기기 캐시 또는 CDN에서 확보해 해당 날짜 이벤트 반환.

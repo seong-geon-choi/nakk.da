@@ -22,6 +22,7 @@ import '../../features/memo/domain/models/day_file.dart';
 import '../../features/location/domain/models/location_status.dart';
 import '../../features/permission/presentation/location_disclosure.dart';
 import '../../features/tide/domain/models/tide_station.dart';
+import '../../features/tide/data/tide_alarm_service.dart';
 import '../../features/memo/presentation/memo_provider.dart';
 import '../../features/backup/presentation/backup_provider.dart';
 import '../../features/memo/presentation/memo_input_sheet.dart';
@@ -1466,6 +1467,7 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
         _autoSetupSaveFolderIfNeeded();
         _maybePromptUpdate();
         _maybeAutoStartCounter();
+        _rescheduleTideAlarms();
       });
     }
   }
@@ -1502,6 +1504,12 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
     await CatchLogService().startCatchSession(species);
     // 워치 그래프 배경용 오늘 조위도 함께 push(best-effort).
     unawaited(ref.read(locationProvider.notifier).pushTodayTideToWatch());
+  }
+
+  /// 물때 알림이 켜져 있으면 앞으로 30일치를 다시 예약한다(꺼져 있으면 해제만).
+  Future<void> _rescheduleTideAlarms() async {
+    final loc = ref.read(locationProvider.notifier).cached;
+    await TideAlarmService.reschedule(lat: loc?.latitude, lng: loc?.longitude);
   }
 
   Future<void> _maybePromptUpdate() async {

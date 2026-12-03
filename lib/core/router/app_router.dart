@@ -7,6 +7,7 @@ import '../../features/map/presentation/map_screen.dart';
 import '../../features/search/presentation/search_screen.dart';
 import '../../features/stats/presentation/stats_screen.dart';
 import '../../features/dogam/presentation/dogam_screen.dart';
+import '../../features/tide/presentation/tide_calendar.dart';
 
 class AppRoutes {
   static const permission = '/permission';
@@ -18,6 +19,7 @@ class AppRoutes {
   static const search = '/search';
   static const stats = '/stats';
   static const dogam = '/dogam';
+  static const tideCalendar = '/tide-calendar';
 }
 
 GoRouter buildAppRouter({bool firstLaunch = false}) => GoRouter(
@@ -62,6 +64,11 @@ GoRouter buildAppRouter({bool firstLaunch = false}) => GoRouter(
     GoRoute(
       path: AppRoutes.dogam,
       builder: (context, state) => const DogamScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.tideCalendar,
+      builder: (context, state) =>
+          TideCalendarScreen(initialMonth: state.extra as DateTime?),
     ),
   ],
 );

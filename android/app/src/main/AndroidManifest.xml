@@ -117,6 +117,16 @@
             android:foregroundServiceType="location"/>
 
         <!-- 앱 업데이트로 기록이 멈추면 다시 시작 안내 알림 -->
+        <!-- 물때 알림(만조·간조·일출·일몰): 알람 수신 + 재부팅·업데이트 뒤 다시 예약 -->
+        <receiver
+            android:name=".TideAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".TrackingResumeReceiver"
             android:exported="false">

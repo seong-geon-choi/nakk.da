@@ -22,6 +22,7 @@ import '../../../core/services/catch_log_service.dart';
 import '../../../core/services/video_tools.dart';
 import '../../../core/widgets/ad_banner_slot.dart';
 import '../../permission/presentation/permission_center.dart';
+import '../../tide/presentation/tide_alarm_settings_screen.dart';
 import '../../permission/presentation/permission_items.dart';
 
 /// 사용 설명서(GitHub Pages, 저장소 docs/).
@@ -449,6 +450,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               subtitle: const Text('홈 화면 아이콘으로 카운터를 바로 열기'),
               trailing: const Icon(Icons.add),
               onTap: () => _createCounterShortcut(context),
+            ),
+
+            const SizedBox(height: 16),
+            const _SectionHeader(label: '물때'),
+            ListTile(
+              leading: const Icon(Icons.notifications_active_outlined),
+              title: const Text('물때 알림'),
+              subtitle: const Text('만조·간조·일출·일몰 전에 알림'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => const TideAlarmSettingsScreen(),
+              )),
             ),
 
             const SizedBox(height: 16),

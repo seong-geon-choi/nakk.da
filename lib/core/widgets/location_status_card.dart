@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lunar/lunar.dart';
+import '../router/app_router.dart';
 import '../../features/location/domain/models/location_status.dart';
 import '../../features/weather/data/weather_service.dart';
 import '../../features/tide/data/astro_calc.dart';
@@ -16,11 +18,18 @@ class LocationStatusCard extends StatelessWidget {
   /// 좌표가 있을 때만 노출된다(거리·조위 재계산에 필요).
   final Future<void> Function(TideStation station)? onStationChanged;
 
+  /// 물때 팝업에 '물때 달력' 버튼을 보일지(달력 안에서 연 팝업은 false).
+  final bool showCalendarButton;
+
   const LocationStatusCard({
     super.key,
     required this.status,
     this.onStationChanged,
+    this.showCalendarButton = true,
   });
+
+  /// 물때 팝업만 띄운다(물때 달력에서 날짜를 눌렀을 때).
+  void showTides(BuildContext context) => _showTides(context);
 
   @override
   Widget build(BuildContext context) {
@@ -216,6 +225,15 @@ class LocationStatusCard extends StatelessWidget {
                 await onStationChanged!(picked);
               },
               child: const Text('관측소 변경'),
+            ),
+          if (showCalendarButton)
+            TextButton(
+              onPressed: () {
+                final router = GoRouter.of(ctx);
+                Navigator.pop(ctx);
+                router.push(AppRoutes.tideCalendar, extra: day);
+              },
+              child: const Text('물때 달력'),
             ),
           TextButton(
               onPressed: () => Navigator.pop(ctx), child: const Text('닫기')),

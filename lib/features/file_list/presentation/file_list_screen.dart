@@ -7,6 +7,7 @@ import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/ad_banner_slot.dart';
 import '../../../core/router/app_router.dart';
 import '../../settings/presentation/settings_provider.dart';
+import '../../tide/presentation/tide_calendar.dart';
 
 class FileListScreen extends ConsumerStatefulWidget {
   const FileListScreen({super.key});
@@ -19,6 +20,7 @@ class _FileListScreenState extends ConsumerState<FileListScreen> {
   final Set<int> _expandedYears = {};
   final Set<int> _expandedMonths = {}; // yyyymm = year*100 + month
   bool _initialized = false;
+  bool _calendar = false; // [목록 | 달력] 전환
 
   @override
   void initState() {
@@ -62,6 +64,31 @@ class _FileListScreenState extends ConsumerState<FileListScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('메모 목록'),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(44),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(
+                    value: false,
+                    label: Text('목록'),
+                    icon: Icon(Icons.view_list, size: 18)),
+                ButtonSegment(
+                    value: true,
+                    label: Text('달력'),
+                    icon: Icon(Icons.calendar_month, size: 18)),
+              ],
+              selected: {_calendar},
+              showSelectedIcon: false,
+              style: const ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onSelectionChanged: (v) => setState(() => _calendar = v.first),
+            ),
+          ),
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.bar_chart),
@@ -82,6 +109,9 @@ class _FileListScreenState extends ConsumerState<FileListScreen> {
       ),
       body: Column(
         children: [
+          if (_calendar)
+            const Expanded(child: TideCalendarView())
+          else
           Expanded(
             child: listAsync.when(
         // 재조회(invalidate) 중에도 이전 목록을 그대로 보여 스피너 깜빡임을 없앤다
