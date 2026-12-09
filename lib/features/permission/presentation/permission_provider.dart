@@ -1,8 +1,8 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../data/permission_service_impl.dart';
 import '../domain/permission_service.dart';
+import '../../../core/services/app_channels.dart';
 
 final permissionServiceProvider = Provider<PermissionService>(
   (ref) => PermissionServiceImpl(),
@@ -29,8 +29,7 @@ class PermissionStatusNotifier
     // RECORD_AUDIO가 허가되면 볼륨버튼 음성 서비스 기동 시도
     if (result[Permission.microphone]?.isGranted == true) {
       try {
-        await const MethodChannel('com.sgchoisg.nakkda/accessibility')
-            .invokeMethod('startVoiceService');
+        await AppChannels.accessibility.invokeMethod('startVoiceService');
       } catch (_) {}
     }
   }

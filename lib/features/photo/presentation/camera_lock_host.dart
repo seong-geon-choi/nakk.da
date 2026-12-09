@@ -1,12 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../location/presentation/location_provider.dart';
 import 'camera_ruler_screen.dart';
+import '../../../core/services/app_channels.dart';
 
 /// 잠금화면 위 카메라 전용 진입점(`cameraLockMain`)의 루트 앱.
 ///
@@ -48,7 +48,7 @@ class _CameraLockHost extends ConsumerStatefulWidget {
 }
 
 class _CameraLockHostState extends ConsumerState<_CameraLockHost> {
-  static const _channel = MethodChannel('nakkda/cameraLock');
+  static const _channel = AppChannels.cameraLock;
   bool _started = false;
 
   @override

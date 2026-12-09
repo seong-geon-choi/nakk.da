@@ -16,6 +16,7 @@ import '../../location/presentation/location_provider.dart';
 import '../../../core/utils/watermark.dart';
 import '../../../core/utils/media_scanner.dart';
 import '../../../core/services/video_tools.dart';
+import '../../../core/services/app_channels.dart';
 
 /// 촬영 대기열 prefs 키 — camera_lock_host.dart의 kPendingShakePhotosKey와 동일해야 한다
 /// (원격 촬영이 흔들기 촬영과 같은 큐를 쓰도록).
@@ -62,7 +63,7 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
   // 폰 셔터로 찍은 결과 누적(여러 장). '돌아가기'/뒤로가기 시 이 목록을 반환한다.
   final List<ShotResult> _captured = [];
   // 워치 원격 조작 채널(네이티브 CameraLockActivity → remoteShoot/remoteFlip).
-  static const _remoteChannel = MethodChannel('nakkda/cameraLock');
+  static const _remoteChannel = AppChannels.cameraLock;
   int? _countdown; // 워치 셔터 셀프타이머 남은 초(화면 표시용). null=비표시.
   // 워치 미리보기: 워치 화면이 켜져 있는 동안만 전송(워치가 remotePreview로 on/off).
   bool _watchPreviewOn = true;

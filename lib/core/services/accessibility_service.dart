@@ -1,6 +1,6 @@
-import 'package:flutter/services.dart';
+import 'app_channels.dart';
 
-const _channel = MethodChannel('com.sgchoisg.nakkda/accessibility');
+const _channel = AppChannels.accessibility;
 
 Future<String?> getPendingVoiceResult() async {
   try {

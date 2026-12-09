@@ -1,4 +1,4 @@
-import 'package:flutter/services.dart';
+import 'app_channels.dart';
 
 class TrackPoint {
   final double lat, lng;
@@ -52,7 +52,7 @@ class StayPoint {
 }
 
 class TrackingService {
-  static const _channel = MethodChannel('com.sgchoisg.nakkda/tracking');
+  static const _channel = AppChannels.tracking;
 
   Future<void> startTracking(int intervalMeters) =>
       _channel.invokeMethod('startTracking', {'intervalMeters': intervalMeters});

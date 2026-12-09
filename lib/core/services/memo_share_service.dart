@@ -10,6 +10,7 @@ import '../../features/tide/data/astro_calc.dart';
 import '../widgets/media_gallery_screen.dart' show MediaGalleryItem;
 import '../widgets/video_player_widget.dart' show resolveVideoPath;
 import 'saf_service.dart';
+import 'app_channels.dart';
 
 /// 하루치 메모(blocks)를 본문 텍스트 + 사진 파일로 안드로이드 시스템 공유 시트에 내보낸다.
 /// 사용자가 공유 시트에서 네이버 카페/블로그 등 원하는 앱을 직접 선택해 발행한다.
@@ -19,7 +20,7 @@ class MemoShareService {
   static bool _isAbsolute(String path) =>
       path.startsWith('/') || RegExp(r'^[A-Za-z]:[/\\]').hasMatch(path);
 
-  static const _media = MethodChannel('com.sgchoisg.nakkda/media');
+  static const _media = AppChannels.media;
 
   /// 하루 메모를 공유 창으로 보낸다.
   /// [media]: 보낼 사진·영상(메모에서 고른 것). [includeText]: 메모 글을 함께 보낼지.
