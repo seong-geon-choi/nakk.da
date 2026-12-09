@@ -1823,9 +1823,9 @@ class _WatermarkOverlayState extends State<_WatermarkOverlay> {
   String _boxText(WatermarkBox b, DateTime now) {
     switch (b.type) {
       case WatermarkLineType.date:
-        return _fmtDate(now, b.dateFormat);
+        return formatWatermarkDate(now, b.dateFormat);
       case WatermarkLineType.time:
-        return b.timeFormat.isEmpty ? '' : _fmtTime(now, b.timeFormat);
+        return b.timeFormat.isEmpty ? '' : formatWatermarkTime(now, b.timeFormat);
       case WatermarkLineType.customText:
       case WatermarkLineType.customText2:
         // 주소는 조회 완료 전엔 자리표시자, 완료되면 실제 주소를 표시.
@@ -1838,37 +1838,5 @@ class _WatermarkOverlayState extends State<_WatermarkOverlay> {
                 '${addr != null && addr.isNotEmpty ? addr : '시/군/구/동'}',
         };
     }
-  }
-
-  String _fmtDate(DateTime dt, String fmt) {
-    final y = dt.year.toString();
-    final yy = (dt.year % 100).toString().padLeft(2, '0');
-    final mm = dt.month.toString().padLeft(2, '0');
-    final dd = dt.day.toString().padLeft(2, '0');
-    final hh = dt.hour.toString().padLeft(2, '0');
-    final min = dt.minute.toString().padLeft(2, '0');
-    final sec = dt.second.toString().padLeft(2, '0');
-    final mmm = _monthAbbr[dt.month - 1];
-    switch (fmt) {
-      case 'yy/MM/dd': return '$yy/$mm/$dd';
-      case 'MM/dd': return '$mm/$dd';
-      case 'MMM/dd': return '$mmm/$dd';
-      case 'yyyy MMM dd': return '$y $mmm $dd';
-      case 'yyyy-MM-dd HH:mm:ss': return '$y-$mm-$dd $hh:$min:$sec';
-      case 'yyyy-MM-dd HH:mm': return '$y-$mm-$dd $hh:$min';
-      default: return '$y-$mm-$dd';
-    }
-  }
-
-  static const _monthAbbr = [
-    'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
-    'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
-  ];
-
-  String _fmtTime(DateTime dt, String fmt) {
-    final hh = dt.hour.toString().padLeft(2, '0');
-    final min = dt.minute.toString().padLeft(2, '0');
-    final sec = dt.second.toString().padLeft(2, '0');
-    return fmt == 'HH:mm:ss' ? '$hh:$min:$sec' : '$hh:$min';
   }
 }

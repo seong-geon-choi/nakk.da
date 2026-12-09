@@ -269,9 +269,9 @@ class _LaidBox {
 String _boxText(WatermarkBox b, DateTime now, String? address) {
   switch (b.type) {
     case WatermarkLineType.date:
-      return _formatDate(now, b.dateFormat);
+      return formatWatermarkDate(now, b.dateFormat);
     case WatermarkLineType.time:
-      return b.timeFormat.isEmpty ? '' : _formatTime(now, b.timeFormat);
+      return b.timeFormat.isEmpty ? '' : formatWatermarkTime(now, b.timeFormat);
     case WatermarkLineType.customText:
     case WatermarkLineType.customText2:
       return switch (b.textContent) {
@@ -285,7 +285,8 @@ String _boxText(WatermarkBox b, DateTime now, String? address) {
   }
 }
 
-String _formatDate(DateTime dt, String format) {
+/// 워터마크 날짜 형식(사진·설정 미리보기·카메라 미리보기 공용).
+String formatWatermarkDate(DateTime dt, String format) {
   final y = dt.year.toString();
   final yy = (dt.year % 100).toString().padLeft(2, '0');
   final mm = dt.month.toString().padLeft(2, '0');
@@ -317,7 +318,8 @@ const _monthAbbr = [
   'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
 ];
 
-String _formatTime(DateTime dt, String format) {
+/// 워터마크 시각 형식(HH:mm / HH:mm:ss).
+String formatWatermarkTime(DateTime dt, String format) {
   final hh = dt.hour.toString().padLeft(2, '0');
   final min = dt.minute.toString().padLeft(2, '0');
   final sec = dt.second.toString().padLeft(2, '0');

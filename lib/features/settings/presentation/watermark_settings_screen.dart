@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/utils/watermark.dart';
 import 'settings_provider.dart';
 
 /// 헤비(번들) 폰트 패밀리명 — watermark.dart kWatermarkHeavyFont 및 pubspec과 일치.
@@ -215,52 +216,13 @@ TextAlign _textAlign(WatermarkAlign a) => switch (a) {
       WatermarkAlign.right => TextAlign.right,
     };
 
-String _formatDate(DateTime dt, String format) {
-  final y = dt.year.toString();
-  final yy = (dt.year % 100).toString().padLeft(2, '0');
-  final mm = dt.month.toString().padLeft(2, '0');
-  final dd = dt.day.toString().padLeft(2, '0');
-  final hh = dt.hour.toString().padLeft(2, '0');
-  final min = dt.minute.toString().padLeft(2, '0');
-  final sec = dt.second.toString().padLeft(2, '0');
-  final mmm = _monthAbbr[dt.month - 1];
-  switch (format) {
-    case 'yy/MM/dd':
-      return '$yy/$mm/$dd';
-    case 'MM/dd':
-      return '$mm/$dd';
-    case 'MMM/dd':
-      return '$mmm/$dd';
-    case 'yyyy MMM dd':
-      return '$y $mmm $dd';
-    case 'yyyy-MM-dd HH:mm:ss':
-      return '$y-$mm-$dd $hh:$min:$sec';
-    case 'yyyy-MM-dd HH:mm':
-      return '$y-$mm-$dd $hh:$min';
-    default:
-      return '$y-$mm-$dd';
-  }
-}
-
-const _monthAbbr = [
-  'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
-  'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
-];
-
-String _formatTime(DateTime dt, String format) {
-  final hh = dt.hour.toString().padLeft(2, '0');
-  final min = dt.minute.toString().padLeft(2, '0');
-  final sec = dt.second.toString().padLeft(2, '0');
-  return format == 'HH:mm:ss' ? '$hh:$min:$sec' : '$hh:$min';
-}
-
 /// 미리보기용 박스 텍스트(빈 커스텀은 플레이스홀더)
 String _previewBoxText(WatermarkBox b, DateTime now) {
   switch (b.type) {
     case WatermarkLineType.date:
-      return _formatDate(now, b.dateFormat);
+      return formatWatermarkDate(now, b.dateFormat);
     case WatermarkLineType.time:
-      return b.timeFormat.isEmpty ? '' : _formatTime(now, b.timeFormat);
+      return b.timeFormat.isEmpty ? '' : formatWatermarkTime(now, b.timeFormat);
     case WatermarkLineType.customText:
     case WatermarkLineType.customText2:
       final placeholder =
