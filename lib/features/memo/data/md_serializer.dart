@@ -5,6 +5,7 @@ import '../../location/domain/models/location_status.dart';
 import '../../tide/domain/models/tide_station.dart';
 import '../../weather/data/weather_service.dart';
 import '../../../core/services/tracking_service.dart';
+import '../../../core/utils/date_formatter.dart';
 
 class MdSerializer {
   // ── 쓰기 ──────────────────────────────────────────────
@@ -29,7 +30,7 @@ class MdSerializer {
 
   static String serializeLocationBlock(LocationStatus loc) {
     // 자동·수동 동일: 항상 시각 표기로 통일
-    final timeLabel = '## 현황 (${_time(loc.timestamp)})';
+    final timeLabel = '## 현황 (${DateFormatter.toTimeString(loc.timestamp)})';
     final address = loc.address ??
         (loc.hasGps
             ? '${_fmt(loc.latitude!)}, ${_fmt(loc.longitude!)}'
@@ -594,11 +595,6 @@ class MdSerializer {
       loc.latitude != null && loc.longitude != null;
 
   static String _fmt(double v) => v.toStringAsFixed(4);
-  static String _time(DateTime dt) {
-    final h = dt.hour.toString().padLeft(2, '0');
-    final m = dt.minute.toString().padLeft(2, '0');
-    return '$h:$m';
-  }
 }
 
 extension on LocationStatus {

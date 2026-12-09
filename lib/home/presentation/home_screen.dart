@@ -198,7 +198,7 @@ Future<int> _runPhotoImport(
     return 0;
   }
 
-  final dateStr = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  final dateStr = DateFormatter.toDateString(date);
 
   // 50장 이상 추가 확인
   if (photos.length >= 50) {
@@ -2147,8 +2147,6 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
         .firstWhere((t) => t.isNotEmpty, orElse: () => const []);
     final colors = await WatchSettingsService.counterColors();
     final all = [for (final l in catches.values) ...l]..sort();
-    String hm(DateTime d) =>
-        '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
     final species = catches.keys.toList()
       ..sort((a, b) => catches[b]!.length.compareTo(catches[a]!.length));
     final hasSummary = day.entries.any((e) => (e.text ?? '').contains('🏁 조과 요약'));
@@ -2167,7 +2165,7 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
                   tides: tides, catchesBySpecies: catches, counterColors: colors),
               const SizedBox(height: 8),
               Text(
-                '${hm(all.first)}~${hm(all.last)}\n'
+                '${DateFormatter.toTimeString(all.first)}~${DateFormatter.toTimeString(all.last)}\n'
                 '${species.map((s) => '$s ${catches[s]!.length}').join(' · ')} '
                 '(총 ${all.length}마리)',
                 style: const TextStyle(fontSize: 13),

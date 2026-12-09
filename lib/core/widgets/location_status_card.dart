@@ -7,6 +7,7 @@ import '../../features/weather/data/weather_service.dart';
 import '../../features/tide/data/astro_calc.dart';
 import '../../features/tide/domain/models/tide_station.dart';
 import '../../features/tide/presentation/station_picker.dart';
+import '../utils/date_formatter.dart';
 
 const _highTideColor = Color(0xFFD32F2F); // 만조 ▲ 빨강
 const _lowTideColor = Color(0xFF1976D2); // 간조 ▼ 파랑
@@ -51,7 +52,7 @@ class LocationStatusCard extends StatelessWidget {
           Row(
             children: [
               Text(
-                '${_time(status.timestamp)}  ',
+                '${DateFormatter.toTimeString(status.timestamp)}  ',
                 style: TextStyle(
                   fontSize: 12,
                   color: colorScheme.primary,
@@ -135,12 +136,6 @@ class LocationStatusCard extends StatelessWidget {
       parts.add('⛅ ${weatherCodeToDesc(code)}');
     }
     return parts.join(' | ');
-  }
-
-  String _time(DateTime dt) {
-    final h = dt.hour.toString().padLeft(2, '0');
-    final m = dt.minute.toString().padLeft(2, '0');
-    return '$h:$m';
   }
 
   void _showTides(BuildContext context) {
@@ -310,5 +305,5 @@ class LocationStatusCard extends StatelessWidget {
 
   String _hm(DateTime? dt) => dt == null
       ? '-'
-      : '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+      : DateFormatter.toTimeString(dt);
 }

@@ -11,6 +11,7 @@ import '../widgets/media_gallery_screen.dart' show MediaGalleryItem;
 import '../widgets/video_player_widget.dart' show resolveVideoPath;
 import 'saf_service.dart';
 import 'app_channels.dart';
+import '../utils/date_formatter.dart';
 
 /// 하루치 메모(blocks)를 본문 텍스트 + 사진 파일로 안드로이드 시스템 공유 시트에 내보낸다.
 /// 사용자가 공유 시트에서 네이버 카페/블로그 등 원하는 앱을 직접 선택해 발행한다.
@@ -224,7 +225,7 @@ class MemoShareService {
 
   String _hm(DateTime? dt) => dt == null
       ? '-'
-      : '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+      : DateFormatter.toTimeString(dt);
 
   // ── 사진 파일 해석 (공유 첨부용) ───────────────────────────
   /// 공유용 사진 파일 — 메타정보(EXIF: GPS·촬영시각·기기)를 지운 임시 사본. 없으면 null.

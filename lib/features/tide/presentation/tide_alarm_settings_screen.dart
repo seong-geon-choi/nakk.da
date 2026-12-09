@@ -7,6 +7,7 @@ import '../data/tide_alarm_service.dart';
 import '../data/tide_service.dart';
 import '../domain/models/tide_station.dart';
 import 'station_picker.dart';
+import '../../../core/utils/date_formatter.dart';
 
 /// 설정 › 물때 알림 상세: 만조·간조·일출·일몰 선택 + 몇 분 전 + 기준 관측소.
 /// 전체 켜기/끄기는 설정 화면의 메뉴 옆 스위치에서 한다.
@@ -52,7 +53,7 @@ class _TideAlarmSettingsScreenState
     final rs = sunRiseSet(now, st.latitude, st.longitude);
     String hm(DateTime? d) => d == null
         ? '-'
-        : '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+        : DateFormatter.toTimeString(d);
     setState(() {
       _sunrise = hm(rs.rise);
       _sunset = hm(rs.set);

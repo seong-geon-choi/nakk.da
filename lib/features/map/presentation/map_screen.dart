@@ -2286,11 +2286,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   /// 체류지점을 누르면 머문 시간대와 체류 시간을 토스트로 표시한다.
   void _showStayInfo(StayPoint p) {
-    String hm(DateTime t) =>
-        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
     final mins = p.dwell.inMinutes;
     final dur = mins >= 60 ? '${mins ~/ 60}시간 ${mins % 60}분' : '$mins분';
-    _showToastMessage('체류 ${hm(p.start)}~${hm(p.end)} ($dur)');
+    _showToastMessage('체류 ${DateFormatter.toTimeString(p.start)}~${DateFormatter.toTimeString(p.end)} ($dur)');
   }
 
   /// 경로 표시 중, 탭 위치에서 화면상 가장 가까운 이동지점의 시각을 토스트로 표시.

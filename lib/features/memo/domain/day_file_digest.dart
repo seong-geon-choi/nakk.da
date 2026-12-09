@@ -2,6 +2,7 @@
 import 'coast_locator.dart';
 import 'models/day_file.dart';
 import '../../../core/utils/geo.dart';
+import '../../../core/utils/date_formatter.dart';
 
 /// 날짜 파일에 든 내용 요약 — 메모 화면에 안 보이는 카운터 기록·이동 경로까지 숫자로 보여 주어
 /// 지워도 되는 파일인지 판단하게 한다(파일 삭제 확인 창·메모 화면 아래 한 줄).
@@ -128,8 +129,6 @@ class DayFileDigest {
     );
   }
 
-  static String _hm(DateTime d) =>
-      '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
   static String _km(double km) =>
       km < 10 ? km.toStringAsFixed(1) : km.round().toString();
@@ -150,12 +149,12 @@ class DayFileDigest {
             '${photos > 0 ? ' · 사진 $photos장' : ''}'
             '${videos > 0 ? ' · 영상 $videos개' : ''}',
         if (catchTotal > 0) ...[
-          '🎣 카운터 $catchTotal개 (${_hm(catchFrom!)}~${_hm(catchTo!)})',
+          '🎣 카운터 $catchTotal개 (${DateFormatter.toTimeString(catchFrom!)}~${DateFormatter.toTimeString(catchTo!)})',
           '    ${catches.entries.map((e) => '${e.key} ${e.value}').join(' · ')}',
         ],
         if (trackPoints > 0)
           '🛰 이동 경로 $trackPoints지점 · 약 ${_km(trackKm)}km '
-              '(${_hm(trackFrom!)}~${_hm(trackTo!)})',
+              '(${DateFormatter.toTimeString(trackFrom!)}~${DateFormatter.toTimeString(trackTo!)})',
         if (stays > 0) '⏸ 머문 지점 $stays곳',
         if (locations > 0)
           '📍 현장 정보 $locations개${address != null ? ' ($address)' : ''}',

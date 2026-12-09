@@ -8,6 +8,7 @@ import '../domain/models/tide_station.dart';
 import 'astro_calc.dart';
 import 'tide_service.dart';
 import 'tide_station_data.dart';
+import '../../../core/utils/date_formatter.dart';
 
 /// 물때 알림 설정(전체 켜기/끄기 + 만조·간조·일출·일몰 선택 + 몇 분 전).
 class TideAlarmSettings {
@@ -217,10 +218,10 @@ class TideAlarmService {
         final day = today.add(Duration(days: d));
         final rs = sunRiseSet(day, station.latitude, station.longitude);
         if (s.sunrise && rs.rise != null) {
-          add('일출', rs.rise!, '일출 ${_hm(rs.rise!)}');
+          add('일출', rs.rise!, '일출 ${DateFormatter.toTimeString(rs.rise!)}');
         }
         if (s.sunset && rs.set != null) {
-          add('일몰', rs.set!, '일몰 ${_hm(rs.set!)}');
+          add('일몰', rs.set!, '일몰 ${DateFormatter.toTimeString(rs.set!)}');
         }
       }
     }
@@ -237,6 +238,4 @@ class TideAlarmService {
   static String _ymd(DateTime d) =>
       '${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}';
 
-  static String _hm(DateTime d) =>
-      '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 }

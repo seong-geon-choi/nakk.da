@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../../../core/services/saf_service.dart';
+import '../../../core/utils/date_formatter.dart';
 
 /// 지도 즐겨찾기 포인트(이름·메모·좌표·카테고리).
 class FavoritePoint {
@@ -230,8 +231,7 @@ class FavoriteStore {
 
   /// 저장 일시 'yyyy-MM-dd HH:mm'(파일 기록·화면 표시 공용).
   static String formatCreated(DateTime d) {
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+    return '${DateFormatter.toDateString(d)} ${DateFormatter.toTimeString(d)}';
   }
 
   /// 파일 형식을 깨지 않게 줄바꿈·구분자(|)를 바꾼다.

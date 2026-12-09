@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../domain/models/tide_station.dart';
 import 'tide_station_data.dart';
 import '../../../core/utils/geo.dart';
+import '../../../core/utils/date_formatter.dart';
 
 class TideResult {
   final TideStation station;
@@ -395,8 +396,7 @@ class TideService {
 
   TideEvent? _nextTideEvent(List<TideEvent> tides) {
     final now = DateTime.now();
-    final nowStr =
-        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final nowStr = DateFormatter.toTimeString(now);
     for (final e in tides) {
       if (e.time.compareTo(nowStr) > 0) return e;
     }

@@ -3,6 +3,7 @@ import 'package:lunar/lunar.dart';
 import '../../features/location/domain/models/location_status.dart';
 import '../../features/weather/data/weather_service.dart';
 import '../../features/tide/data/astro_calc.dart';
+import '../utils/date_formatter.dart';
 
 const _highTideColor = Color(0xFFD32F2F); // 만조 ▲ 빨강
 const _lowTideColor = Color(0xFF1976D2); // 간조 ▼ 파랑
@@ -33,7 +34,7 @@ class LocationShareCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text('${_time(status.timestamp)}  ',
+              Text('${DateFormatter.toTimeString(status.timestamp)}  ',
                   style: TextStyle(
                       fontSize: 13,
                       color: cs.primary,
@@ -188,10 +189,7 @@ class LocationShareCard extends StatelessWidget {
     return parts.join(' | ');
   }
 
-  String _time(DateTime dt) =>
-      '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
-
   String _hm(DateTime? dt) => dt == null
       ? '-'
-      : '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+      : DateFormatter.toTimeString(dt);
 }
