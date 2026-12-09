@@ -1,8 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -10,9 +8,8 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/widgets/media_gallery_screen.dart';
-import '../../../core/widgets/saf_image.dart';
+import '../../../core/widgets/media_thumb.dart';
 import '../../../core/widgets/share_pick_sheet.dart';
-import '../../../core/widgets/video_player_widget.dart';
 import '../../file_list/domain/file_list_repository.dart';
 import '../../file_list/domain/models/file_summary.dart';
 import '../../memo/domain/memo_repository.dart';
@@ -282,7 +279,12 @@ class _ClusterThumb extends StatelessWidget {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 // 썸네일 자체의 탭(전체화면)은 막고 묶음 탭으로 통일.
-                child: IgnorePointer(child: _MediaThumb(cover, savePath, 60)),
+                child: IgnorePointer(
+                    child: MediaThumb(
+                        path: cover.path,
+                        isVideo: cover.isVideo,
+                        savePath: savePath,
+                        size: 60)),
               ),
             ),
           ),
@@ -318,81 +320,6 @@ class _ClusterThumb extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 사진은 줄여 디코딩한 이미지, 영상은 첫 프레임 썸네일(재생 표시 포함).
-class _MediaThumb extends StatelessWidget {
-  final GeoMedia m;
-  final String savePath;
-  final double size;
-  const _MediaThumb(this.m, this.savePath, this.size);
-
-  @override
-  Widget build(BuildContext context) {
-    if (m.isVideo) {
-      return SizedBox(
-        width: size,
-        height: size,
-        child: VideoPlayerWidget(videoPath: m.path, height: size),
-      );
-    }
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Image(
-        image: PhotoThumbProvider(m.path, savePath),
-        fit: BoxFit.cover,
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) => Container(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          child: const Icon(Icons.broken_image, size: 24),
-        ),
-      ),
-    );
-  }
-}
-
-/// 사진 썸네일(폭 200px로 줄여 디코딩). 경로가 같으면 같은 키라서 Flutter 이미지 캐시에
-/// 남아, 목록을 닫았다 다시 열거나 지도를 확대·축소해도 파일을 다시 읽지 않는다.
-class PhotoThumbProvider extends ImageProvider<PhotoThumbProvider> {
-  final String path;
-  final String savePath;
-  const PhotoThumbProvider(this.path, this.savePath);
-
-  static const _width = 200;
-
-  @override
-  Future<PhotoThumbProvider> obtainKey(ImageConfiguration configuration) =>
-      SynchronousFuture(this);
-
-  @override
-  ImageStreamCompleter loadImage(
-    PhotoThumbProvider key,
-    ImageDecoderCallback decode,
-  ) => MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1);
-
-  Future<ui.Codec> _load(ImageDecoderCallback decode) async {
-    final bytes = await SafImage.readBytes(path, savePath);
-    if (bytes == null || bytes.isEmpty) {
-      throw StateError('사진을 읽지 못함: $path');
-    }
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-    return decode(
-      buffer,
-      getTargetSize: (w, h) => w > _width
-          ? ui.TargetImageSize(width: _width)
-          : ui.TargetImageSize(width: w),
-    );
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is PhotoThumbProvider &&
-      other.path == path &&
-      other.savePath == savePath;
-
-  @override
-  int get hashCode => Object.hash(path, savePath);
 }
 
 String _ymd(DateTime t) => '${t.year}.${t.month}.${t.day}';
@@ -456,7 +383,11 @@ Future<void> showPhotoListSheet(
                   borderRadius: BorderRadius.circular(6),
                   child: IgnorePointer(
                     child: LayoutBuilder(
-                      builder: (_, c) => _MediaThumb(m, savePath, c.maxWidth),
+                      builder: (_, c) => MediaThumb(
+                          path: m.path,
+                          isVideo: m.isVideo,
+                          savePath: savePath,
+                          size: c.maxWidth),
                     ),
                   ),
                 ),

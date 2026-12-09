@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 import '../services/memo_share_service.dart';
 import 'app_toast.dart';
 import 'media_gallery_screen.dart';
-import 'saf_image.dart';
-import 'video_player_widget.dart';
+import 'media_thumb.dart';
 
 /// 메모 내보내기 전에 보낼 항목을 고른 결과.
 class SharePickResult {
@@ -165,13 +164,10 @@ class _SharePickSheetState extends State<SharePickSheet> {
             borderRadius: BorderRadius.circular(6),
             // 썸네일 자체의 탭(전체 화면 보기 등)은 막고 선택만 바꾼다.
             child: AbsorbPointer(
-              child: item.isVideo
-                  ? VideoPlayerWidget(videoPath: item.path, onTap: () {})
-                  : SafImage(
-                      photoPath: item.path,
-                      savePath: widget.savePath,
-                      fit: BoxFit.cover,
-                    ),
+              child: MediaThumb(
+                  path: item.path,
+                  isVideo: item.isVideo,
+                  savePath: widget.savePath),
             ),
           ),
           if (!on)
