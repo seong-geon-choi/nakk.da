@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/widgets/media_gallery_screen.dart';
 import '../../../core/widgets/saf_image.dart';
+import '../../../core/widgets/share_pick_sheet.dart';
 import '../../../core/widgets/video_player_widget.dart';
 import '../../file_list/domain/file_list_repository.dart';
 import '../../file_list/domain/models/file_summary.dart';
@@ -485,26 +486,49 @@ Future<void> showPhotoListSheet(
         builder: (ctx, scroll) => Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              padding: const EdgeInsets.fromLTRB(16, 0, 12, 6),
               child: Row(
                 children: [
                   const Icon(Icons.photo_library, size: 18),
                   const SizedBox(width: 6),
-                  Text(
-                    rest.isEmpty
-                        ? '사진·영상 ${all.length}개'
-                        : '화면 안 사진·영상 ${all.length}개',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 15,
+                  // 제목 아래에 기간(좁은 화면에서도 공유 버튼 자리 확보).
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          rest.isEmpty
+                              ? '사진·영상 ${all.length}개'
+                              : '화면 안 사진·영상 ${all.length}개',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                          ),
+                        ),
+                        Text(
+                          times.length > 1
+                              ? '${_ymd(times.first)} ~ ${_ymd(times.last)}'
+                              : _ymd(times.first),
+                          style: Theme.of(ctx).textTheme.bodySmall,
+                        ),
+                      ],
                     ),
                   ),
-                  const Spacer(),
-                  Text(
-                    times.length > 1
-                        ? '${_ymd(times.first)} ~ ${_ymd(times.last)}'
-                        : _ymd(times.first),
-                    style: Theme.of(ctx).textTheme.bodySmall,
+                  // 공유: 메모 공유와 같은 고르기 화면(누른 묶음을 미리 선택).
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    icon: const Icon(Icons.share, size: 18),
+                    label: const Text('공유'),
+                    onPressed: () => pickAndShareMedia(
+                      ctx,
+                      items: gallery,
+                      savePath: savePath,
+                      initialPicked: {for (var i = 0; i < first.length; i++) i},
+                    ),
                   ),
                 ],
               ),

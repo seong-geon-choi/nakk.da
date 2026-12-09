@@ -301,9 +301,8 @@ Future<int> _runPhotoImport(
   // 벌크 저장 (저장 대상은 target 메모)
   if (entries.isNotEmpty) {
     await ref.read(memoRepositoryProvider).appendEntries(target, entries, savePath);
-    ref.invalidate(dayFileProvider('$savePath/${target.year}-'
-        '${target.month.toString().padLeft(2, '0')}-'
-        '${target.day.toString().padLeft(2, '0')}.md'));
+    ref.invalidate(
+        dayFileProvider(FileNameParser.memoFilePath(savePath, target)));
     // 백업 동기화 — 단건 추가와 동일하게 md 1회 + 사진별 1회 (백그라운드)
     final backup = ref.read(backupProvider.notifier);
     unawaited(backup.syncMdFile(target, savePath));
@@ -1499,10 +1498,7 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
     final explicit = widget.filePath;
     if (explicit != null) return explicit;
     final sp = ref.read(settingsProvider).valueOrNull?.savePath ?? '';
-    final d = DateTime.now();
-    final m = d.month.toString().padLeft(2, '0');
-    final day = d.day.toString().padLeft(2, '0');
-    return '$sp/${d.year}-$m-$day.md';
+    return FileNameParser.memoFilePath(sp, DateTime.now());
   }
 
   String get _displayName {
@@ -1910,7 +1906,7 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
       final y = targetDate.year;
       final m = targetDate.month.toString().padLeft(2, '0');
       final d = targetDate.day.toString().padLeft(2, '0');
-      final filePath = '$savePath/$y-$m-$d.md';
+      final filePath = FileNameParser.memoFilePath(savePath, targetDate);
       ref.invalidate(dayFileProvider(filePath));
       context.push(
           '${AppRoutes.fileList}/${Uri.encodeComponent(filePath)}?name=${Uri.encodeComponent('$y-$m-$d')}');
@@ -2007,7 +2003,7 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
         actions: [
           if (settingsAsync.valueOrNull?.shareEnabled ?? false)
             IconButton(
-              icon: const Icon(Icons.ios_share),
+              icon: const Icon(Icons.share),
               tooltip: '공유',
               onPressed: () => _shareDayMemo(
                 context,
@@ -2439,10 +2435,7 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
         if (choice == _PhotoDateChoice.photoDate) {
           final savePath = ref.read(settingsProvider).valueOrNull?.savePath ?? '';
           final repo = ref.read(memoRepositoryProvider);
-          final py = photoDate.year;
-          final pm = photoDate.month.toString().padLeft(2, '0');
-          final pd = photoDate.day.toString().padLeft(2, '0');
-          photoFilePath = '$savePath/$py-$pm-$pd.md';
+          photoFilePath = FileNameParser.memoFilePath(savePath, photoDate);
           addSave = (entry) async {
             await repo.appendEntry(photoDate, entry, savePath);
             savedToPhotoDate = true;

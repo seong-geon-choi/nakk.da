@@ -7,6 +7,7 @@ import '../domain/models/outing_info.dart';
 import '../../location/domain/models/location_status.dart';
 import '../../../core/services/saf_service.dart';
 import '../../../core/services/tracking_service.dart';
+import '../../../core/utils/file_name_parser.dart';
 import 'md_serializer.dart';
 
 class MemoRepositoryImpl implements MemoRepository {
@@ -30,12 +31,12 @@ class MemoRepositoryImpl implements MemoRepository {
   }
 
   String _lockKey(DateTime date, String savePath) =>
-      '$savePath/${_filenameFor(date)}';
+      '$savePath/${FileNameParser.toFileName(date)}';
 
   @override
   Future<DayFile?> loadDayFile(DateTime date, String savePath) async {
     if (savePath.isEmpty) return null;
-    final filename = _filenameFor(date);
+    final filename = FileNameParser.toFileName(date);
     String? content;
     if (SafService.isSafUri(savePath)) {
       content = await _saf.readFile(savePath, filename);
@@ -66,7 +67,7 @@ class MemoRepositoryImpl implements MemoRepository {
   @override
   Future<void> saveOuting(DateTime date, OutingInfo outing, String savePath) =>
       _withLock(_lockKey(date, savePath), () async {
-        final filename = _filenameFor(date);
+        final filename = FileNameParser.toFileName(date);
         final dayFile = await loadDayFile(date, savePath);
         final blocks = dayFile?.blocks ?? const [];
         final points = dayFile?.trackPoints ?? const [];
@@ -86,7 +87,7 @@ class MemoRepositoryImpl implements MemoRepository {
   @override
   Future<void> appendEntry(DateTime date, MemoEntry entry, String savePath) =>
       _withLock(_lockKey(date, savePath), () async {
-        final filename = _filenameFor(date);
+        final filename = FileNameParser.toFileName(date);
         final toAppend = MdSerializer.serializeEntry(entry);
         if (SafService.isSafUri(savePath)) {
           await _safEnsureHeader(savePath, filename, date);
@@ -102,7 +103,7 @@ class MemoRepositoryImpl implements MemoRepository {
   Future<void> appendEntries(DateTime date, List<MemoEntry> entries, String savePath) {
     if (entries.isEmpty) return Future.value();
     return _withLock(_lockKey(date, savePath), () async {
-      final filename = _filenameFor(date);
+      final filename = FileNameParser.toFileName(date);
       final toAppend = entries.map(MdSerializer.serializeEntry).join();
       if (SafService.isSafUri(savePath)) {
         await _safEnsureHeader(savePath, filename, date);
@@ -119,7 +120,7 @@ class MemoRepositoryImpl implements MemoRepository {
   Future<void> appendTrackPoints(DateTime date, List<TrackPoint> points, String savePath) {
     if (points.isEmpty) return Future.value();
     return _withLock(_lockKey(date, savePath), () async {
-      final filename = _filenameFor(date);
+      final filename = FileNameParser.toFileName(date);
       final toAppend = MdSerializer.trackCommentsFor(points);
       if (SafService.isSafUri(savePath)) {
         await _safEnsureHeader(savePath, filename, date);
@@ -135,7 +136,7 @@ class MemoRepositoryImpl implements MemoRepository {
   @override
   Future<void> replaceTrackPoints(DateTime date, List<TrackPoint> points, String savePath) =>
       _withLock(_lockKey(date, savePath), () async {
-        final filename = _filenameFor(date);
+        final filename = FileNameParser.toFileName(date);
         final dayFile = await loadDayFile(date, savePath);
         if (dayFile == null) return;
         final content = MdSerializer.buildFullContent(
@@ -151,7 +152,7 @@ class MemoRepositoryImpl implements MemoRepository {
   Future<void> appendStayPoints(DateTime date, List<StayPoint> points, String savePath) {
     if (points.isEmpty) return Future.value();
     return _withLock(_lockKey(date, savePath), () async {
-      final filename = _filenameFor(date);
+      final filename = FileNameParser.toFileName(date);
       final toAppend = MdSerializer.stayCommentsFor(points);
       if (SafService.isSafUri(savePath)) {
         await _safEnsureHeader(savePath, filename, date);
@@ -167,7 +168,7 @@ class MemoRepositoryImpl implements MemoRepository {
   @override
   Future<void> appendLocationBlock(DateTime date, LocationStatus loc, String savePath) =>
       _withLock(_lockKey(date, savePath), () async {
-        final filename = _filenameFor(date);
+        final filename = FileNameParser.toFileName(date);
         final toAppend = MdSerializer.serializeLocationBlock(loc);
         if (SafService.isSafUri(savePath)) {
           await _safEnsureHeader(savePath, filename, date);
@@ -183,7 +184,7 @@ class MemoRepositoryImpl implements MemoRepository {
   Future<void> replaceBlock(
           DateTime date, int blockIndex, dynamic newBlock, String savePath) =>
       _withLock(_lockKey(date, savePath), () async {
-        final filename = _filenameFor(date);
+        final filename = FileNameParser.toFileName(date);
         if (SafService.isSafUri(savePath)) {
           final dayFile = await loadDayFile(date, savePath);
           if (dayFile == null || blockIndex >= dayFile.blocks.length) return;
@@ -209,7 +210,7 @@ class MemoRepositoryImpl implements MemoRepository {
   @override
   Future<void> removeBlock(DateTime date, int blockIndex, String savePath) =>
       _withLock(_lockKey(date, savePath), () async {
-        final filename = _filenameFor(date);
+        final filename = FileNameParser.toFileName(date);
         final dayFile = await loadDayFile(date, savePath);
         if (dayFile == null || blockIndex >= dayFile.blocks.length) return;
         final blocks = List<dynamic>.from(dayFile.blocks)..removeAt(blockIndex);
@@ -222,12 +223,6 @@ class MemoRepositoryImpl implements MemoRepository {
         }
       });
 
-  String _filenameFor(DateTime date) {
-    final y = date.year;
-    final m = date.month.toString().padLeft(2, '0');
-    final d = date.day.toString().padLeft(2, '0');
-    return '$y-$m-$d.md';
-  }
 
   Future<void> _safEnsureHeader(String folderUri, String filename, DateTime date) async {
     if (!await _saf.fileExists(folderUri, filename)) {

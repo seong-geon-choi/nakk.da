@@ -18,12 +18,8 @@ final memoRepositoryProvider = Provider<MemoRepository>(
 
 /// 오늘 날짜의 메모 파일 경로(savePath + yyyy-MM-dd.md).
 /// 통합 화면(DayMemoScreen)·지도·편집기에서 '오늘'을 dayFileProvider로 일원화하는 데 사용.
-String todayMemoFilePath(String savePath) {
-  final d = DateTime.now();
-  final m = d.month.toString().padLeft(2, '0');
-  final day = d.day.toString().padLeft(2, '0');
-  return '$savePath/${d.year}-$m-$day.md';
-}
+String todayMemoFilePath(String savePath) =>
+    FileNameParser.memoFilePath(savePath, DateTime.now());
 
 // ── 특정 파일을 날짜로 읽고 쓰는 family provider ───────────────
 

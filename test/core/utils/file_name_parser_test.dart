@@ -92,5 +92,11 @@ void main() {
         expect(parsed, date);
       });
     });
+    test('memoFilePath는 저장 폴더 + yyyy-MM-dd.md(두 자리 채움)', () {
+      expect(FileNameParser.memoFilePath('/s', DateTime(2026, 1, 5, 23, 59)),
+          '/s/2026-01-05.md');
+      expect(FileNameParser.memoFilePath('content://x', DateTime(2026, 12, 31)),
+          'content://x/2026-12-31.md');
+    });
   });
 }

@@ -36,16 +36,35 @@ class MemoShareService {
     // 일부 앱(블로그 등)은 다중 사진 공유 시 본문(EXTRA_TEXT)을 무시한다.
     // 그 경우에도 사용자가 붙여넣을 수 있도록 본문을 클립보드에 복사해 둔다.
     if (text != null) await Clipboard.setData(ClipboardData(text: text));
+    final paths = <String>[for (final f in extraImages) f.path];
+    final mimes = <String>[for (final _ in extraImages) 'image/png'];
+    await _addMediaFiles(media, savePath, paths, mimes);
+    await _media.invokeMethod('shareFiles', {
+      'paths': paths,
+      'mimes': mimes,
+      'text': text,
+      'subject': displayName,
+    });
+  }
+
+  /// 고른 사진·영상만 공유 창으로 보낸다(사진은 위치정보를 지운 사본). 보낼 파일이 없으면 false.
+  Future<bool> shareMediaList(
+      List<MediaGalleryItem> media, String savePath) async {
     final paths = <String>[];
     final mimes = <String>[];
-    for (final f in extraImages) {
-      paths.add(f.path);
-      mimes.add('image/png');
-    }
+    await _addMediaFiles(media, savePath, paths, mimes);
+    if (paths.isEmpty) return false;
+    await _media.invokeMethod('shareFiles', {'paths': paths, 'mimes': mimes});
+    return true;
+  }
+
+  /// 사진·영상을 공유 첨부 파일로 바꿔 [paths]·[mimes]에 덧붙인다.
+  /// 영상은 원본을 그대로(복사 없이), 사진은 EXIF를 지운 임시 사본.
+  Future<void> _addMediaFiles(List<MediaGalleryItem> media, String savePath,
+      List<String> paths, List<String> mimes) async {
     var idx = 0;
     for (final m in media) {
       if (m.isVideo) {
-        // 영상은 갤러리 원본을 그대로(복사 없이) 넘긴다.
         paths.add(resolveVideoPath(m.path, savePath));
         mimes.add('video/mp4');
       } else {
@@ -55,12 +74,6 @@ class MemoShareService {
         mimes.add('image/jpeg');
       }
     }
-    await _media.invokeMethod('shareFiles', {
-      'paths': paths,
-      'mimes': mimes,
-      'text': text,
-      'subject': displayName,
-    });
   }
 
   /// 사진·영상 한 개를 공유 창으로 보낸다(사진은 위치정보를 지운 사본). 파일이 없으면 false.

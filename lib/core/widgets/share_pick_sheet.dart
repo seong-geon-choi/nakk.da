@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../services/memo_share_service.dart';
+import 'app_toast.dart';
 import 'media_gallery_screen.dart';
 import 'saf_image.dart';
 import 'video_player_widget.dart';
@@ -12,18 +14,26 @@ class SharePickResult {
   const SharePickResult(this.media, this.withText, this.withEnvCards);
 }
 
-/// 메모 내보내기: 그날 사진·영상 중 보낼 것을 고르고, 메모 글·현장정보 카드 포함 여부를 정한다.
+/// 사진·영상 중 보낼 것을 고르는 시트. 메모 내보내기는 메모 글·현장정보 카드 포함 여부도 정한다.
 /// 기본은 전체 선택(예전처럼 그대로 보내려면 '보내기'만 누르면 된다).
 class SharePickSheet extends StatefulWidget {
   final List<MediaGalleryItem> items;
   final String savePath;
   final bool hasEnvCards;
 
+  /// 메모 글 함께 보내기 선택을 보일지(사진·영상만 보낼 때는 false).
+  final bool showTextOption;
+
+  /// 처음 선택해 둘 항목의 번호. null이면 전체.
+  final Set<int>? initialPicked;
+
   const SharePickSheet({
     super.key,
     required this.items,
     required this.savePath,
     required this.hasEnvCards,
+    this.showTextOption = true,
+    this.initialPicked,
   });
 
   static Future<SharePickResult?> show(
@@ -31,6 +41,8 @@ class SharePickSheet extends StatefulWidget {
     required List<MediaGalleryItem> items,
     required String savePath,
     required bool hasEnvCards,
+    bool showTextOption = true,
+    Set<int>? initialPicked,
   }) =>
       showModalBottomSheet<SharePickResult>(
         context: context,
@@ -40,6 +52,8 @@ class SharePickSheet extends StatefulWidget {
           items: items,
           savePath: savePath,
           hasEnvCards: hasEnvCards,
+          showTextOption: showTextOption,
+          initialPicked: initialPicked,
         ),
       );
 
@@ -48,8 +62,10 @@ class SharePickSheet extends StatefulWidget {
 }
 
 class _SharePickSheetState extends State<SharePickSheet> {
-  late final Set<int> _picked = {for (var i = 0; i < widget.items.length; i++) i};
-  bool _withText = true;
+  late final Set<int> _picked = widget.initialPicked != null
+      ? {...widget.initialPicked!}
+      : {for (var i = 0; i < widget.items.length; i++) i};
+  late bool _withText = widget.showTextOption;
   late bool _withEnv = widget.hasEnvCards;
 
   bool get _allPicked => _picked.length == widget.items.length;
@@ -102,12 +118,13 @@ class _SharePickSheetState extends State<SharePickSheet> {
                   itemBuilder: (context, i) => _tile(context, i, cs),
                 ),
               ),
-            SwitchListTile(
-              title: const Text('메모 글 함께 보내기'),
-              subtitle: const Text('본문은 클립보드에도 복사됩니다'),
-              value: _withText,
-              onChanged: (v) => setState(() => _withText = v),
-            ),
+            if (widget.showTextOption)
+              SwitchListTile(
+                title: const Text('메모 글 함께 보내기'),
+                subtitle: const Text('본문은 클립보드에도 복사됩니다'),
+                value: _withText,
+                onChanged: (v) => setState(() => _withText = v),
+              ),
             if (widget.hasEnvCards)
               SwitchListTile(
                 title: const Text('현장정보 카드 함께 보내기'),
@@ -176,4 +193,25 @@ class _SharePickSheetState extends State<SharePickSheet> {
       ),
     );
   }
+}
+
+/// 사진·영상을 골라 공유 창으로 보낸다(메모 글 없이). [initialPicked]: 처음 선택해 둘 번호(null=전체).
+Future<void> pickAndShareMedia(
+  BuildContext context, {
+  required List<MediaGalleryItem> items,
+  required String savePath,
+  Set<int>? initialPicked,
+}) async {
+  if (items.isEmpty) return;
+  final pick = await SharePickSheet.show(
+    context,
+    items: items,
+    savePath: savePath,
+    hasEnvCards: false,
+    showTextOption: false,
+    initialPicked: initialPicked,
+  );
+  if (pick == null || pick.media.isEmpty) return;
+  final ok = await MemoShareService().shareMediaList(pick.media, savePath);
+  if (!ok && context.mounted) showAppToast(context, '보낼 수 있는 파일이 없습니다');
 }

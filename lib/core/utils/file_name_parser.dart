@@ -15,4 +15,8 @@ class FileNameParser {
 
   static String toFileName(DateTime date) =>
       '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}.md';
+
+  /// 저장 폴더 안의 날짜 메모 경로: `<savePath>/yyyy-MM-dd.md`
+  static String memoFilePath(String savePath, DateTime date) =>
+      '$savePath/${toFileName(date)}';
 }

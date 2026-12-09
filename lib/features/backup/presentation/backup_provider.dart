@@ -12,6 +12,7 @@ import '../../map/data/favorite_store.dart';
 import '../../../core/services/saf_service.dart';
 import '../../../core/services/tracking_service.dart';
 import '../../../core/services/bt_remote_service.dart';
+import '../../../core/utils/file_name_parser.dart';
 
 final driveBackupServiceProvider = Provider((_) => DriveBackupService());
 
@@ -232,7 +233,7 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
   /// 메모 저장/삭제 후 호출 — Wi-Fi 확인 후 md 파일 업로드.
   /// 동기화 범위가 "설정만"이면 메모는 자동 백업하지 않는다.
   Future<void> syncMdFile(DateTime date, String savePath) =>
-      _syncNamedMd(_filename(date), savePath);
+      _syncNamedMd(FileNameParser.toFileName(date), savePath);
 
   /// 즐겨찾기 변경 후 호출 — 즐겨찾기.md 업로드(메모 백업 범위일 때).
   Future<void> syncFavorites(String savePath) =>
@@ -804,8 +805,6 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
     );
   }
 
-  String _filename(DateTime date) =>
-      '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}.md';
 
   DateTime? _parseDateFromFilename(String filename) {
     final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})\.md$').firstMatch(filename);

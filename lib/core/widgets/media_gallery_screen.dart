@@ -78,7 +78,7 @@ class _MediaGalleryScreenState extends State<MediaGalleryScreen> {
         actions: [
           IconButton(
             tooltip: '공유',
-            icon: const Icon(Icons.ios_share),
+            icon: const Icon(Icons.share),
             onPressed: _share,
           ),
           if (widget.items[_index].isVideo)
