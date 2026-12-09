@@ -39,6 +39,7 @@ import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/ad_banner_slot.dart';
 import '../../../core/widgets/check_mark.dart';
 import '../../../core/utils/geo.dart';
+import '../../../core/widgets/confirm_dialog.dart';
 
 class MapScreen extends ConsumerStatefulWidget {
   final String? filePath;
@@ -1884,20 +1885,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   Future<void> _deleteFavorite(int i) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('즐겨찾기 삭제'),
-        content: Text('\'${_favorites[i].name}\'을(를) 삭제할까요?'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('취소')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('삭제')),
-        ],
-      ),
+    final ok = await ConfirmDialog.show(
+      context,
+      title: '즐겨찾기 삭제',
+      content: '\'${_favorites[i].name}\'을(를) 삭제할까요?',
+      confirmLabel: '삭제',
+      isDestructive: true,
     );
     if (ok != true) return;
     if (await _saveFavData(
@@ -2177,20 +2170,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   Future<void> _removeCommutePin(int index) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('지점 삭제'),
-        content: const Text('이 출퇴근 알림 지점을 삭제할까요?'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('취소')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('삭제')),
-        ],
-      ),
+    final ok = await ConfirmDialog.show(
+      context,
+      title: '지점 삭제',
+      content: '이 출퇴근 알림 지점을 삭제할까요?',
+      confirmLabel: '삭제',
+      isDestructive: true,
     );
     if (ok == true) {
       await ref.read(settingsProvider.notifier).removeCommutePin(index);
@@ -2325,22 +2310,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Future<void> _confirmDeleteTrackPoint(TrackPoint p) async {
     final label = p.marked ? '찍은 좌표' : '이동경로 좌표';
     final time = DateFormatter.toTimeString(p.timestamp);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('$label 삭제'),
-        content: Text('$time 좌표를 삭제할까요?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('삭제'),
-          ),
-        ],
-      ),
+    final ok = await ConfirmDialog.show(
+      context,
+      title: '$label 삭제',
+      content: '$time 좌표를 삭제할까요?',
+      confirmLabel: '삭제',
+      isDestructive: true,
     );
     if (ok != true || !mounted) return;
     final savePath = ref.read(settingsProvider).valueOrNull?.savePath ?? '';

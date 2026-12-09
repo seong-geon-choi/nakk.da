@@ -26,6 +26,7 @@ import '../../location/presentation/location_provider.dart';
 import '../../tide/data/tide_alarm_service.dart';
 import '../../tide/presentation/tide_alarm_settings_screen.dart';
 import '../../permission/presentation/permission_items.dart';
+import '../../../core/widgets/confirm_dialog.dart';
 
 /// 사용 설명서(GitHub Pages, 저장소 docs/).
 const _kManualUrl = 'https://seong-geon-choi.github.io/nakk.da/';
@@ -1167,24 +1168,12 @@ class _CommuteRadiusSliderState extends ConsumerState<_CommuteRadiusSlider> {
 // ── 유틸리티 ─────────────────────────────────────────────────────
 
 Future<void> _cleanUnusedPhotos(BuildContext context, WidgetRef ref) async {
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (_) => AlertDialog(
-      title: const Text('미사용 사진 정리'),
-      content: const Text(
-        '메모에 포함되지 않은 복사 사진을 삭제합니다.\n갤러리 원본 사진은 영향을 받지 않습니다.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('취소'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text('정리'),
-        ),
-      ],
-    ),
+  final confirmed = await ConfirmDialog.show(
+    context,
+    title: '미사용 사진 정리',
+    content: '메모에 포함되지 않은 복사 사진을 삭제합니다.\n갤러리 원본 사진은 영향을 받지 않습니다.',
+    confirmLabel: '정리',
+    isDestructive: true,
   );
   if (confirmed != true || !context.mounted) return;
 
@@ -1392,20 +1381,12 @@ class _CatchSoundScreenState extends State<_CatchSoundScreen> {
 
   /// 멘트·음성·톤·on/off를 처음 설치 기본값으로 되돌린다(확인 후).
   Future<void> _reset() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('카운트 효과 초기화'),
-        content: const Text('멘트(+1·삭제)·음성·진동 설정을 처음 설치 상태로 되돌립니다.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('취소')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('초기화')),
-        ],
-      ),
+    final ok = await ConfirmDialog.show(
+      context,
+      title: '카운트 효과 초기화',
+      content: '멘트(+1·삭제)·음성·진동 설정을 처음 설치 상태로 되돌립니다.',
+      confirmLabel: '초기화',
+      isDestructive: true,
     );
     if (ok != true) return;
     await BtRemoteService.resetSound();
@@ -2380,29 +2361,16 @@ class _DevMenuSubScreen extends ConsumerWidget {
               value: settings.contributeImages,
               onChanged: (v) async {
                 if (v) {
-                  final ok = await showDialog<bool>(
-                    context: context,
-                    builder: (dctx) => AlertDialog(
-                      title: const Text('AI 학습용 사진 제공 동의'),
-                      content: const Text(
-                        '메모에 어종을 확정해 저장할 때, 그 사진과 어종 이름을 익명으로 '
+                  final ok = await ConfirmDialog.show(
+                    context,
+                    title: 'AI 학습용 사진 제공 동의',
+                    content: '메모에 어종을 확정해 저장할 때, 그 사진과 어종 이름을 익명으로 '
                         '개발자 서버에 전송해 어종 인식 정확도 개선에만 사용합니다.\n\n'
                         '• 위치정보(EXIF GPS)는 제거 후 전송됩니다\n'
                         '• 사진은 512px로 축소되어 전송됩니다\n'
                         '• 계정·개인 식별정보는 전송하지 않습니다\n'
                         '• 언제든 이 설정을 꺼서 중단할 수 있습니다',
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(dctx).pop(false),
-                          child: const Text('취소'),
-                        ),
-                        FilledButton(
-                          onPressed: () => Navigator.of(dctx).pop(true),
-                          child: const Text('동의'),
-                        ),
-                      ],
-                    ),
+                    confirmLabel: '동의',
                   );
                   if (ok != true) return;
                 }
@@ -2552,20 +2520,10 @@ class _CommuteSettingsScreen extends ConsumerWidget {
     }
 
     Future<void> goToPinOnMap(CommutePin p) async {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('지도로 이동'),
-          content: const Text('지도상의 GPS 위치로 이동합니다.'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('취소')),
-            FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('확인')),
-          ],
-        ),
+      final ok = await ConfirmDialog.show(
+        context,
+        title: '지도로 이동',
+        content: '지도상의 GPS 위치로 이동합니다.',
       );
       if (ok != true || !context.mounted) return;
       Navigator.of(context).push(MaterialPageRoute(
@@ -3004,24 +2962,11 @@ class _BackupSubScreen extends ConsumerWidget {
       );
       return;
     }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('백업'),
-        content: Text(
-          '${_scopeLabel(scope)}을(를) 구글 드라이브에 올립니다.\nWi-Fi 연결이 필요합니다.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('백업'),
-          ),
-        ],
-      ),
+    final confirmed = await ConfirmDialog.show(
+      context,
+      title: '백업',
+      content: '${_scopeLabel(scope)}을(를) 구글 드라이브에 올립니다.\nWi-Fi 연결이 필요합니다.',
+      confirmLabel: '백업',
     );
     if (confirmed != true || !context.mounted) return;
 
@@ -3061,25 +3006,14 @@ class _BackupSubScreen extends ConsumerWidget {
       );
       return;
     }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('복원'),
-        content: Text(scope == _SyncScope.settings
+    final confirmed = await ConfirmDialog.show(
+      context,
+      title: '복원',
+      content: scope == _SyncScope.settings
             ? '메모·사진은 그대로 두고\n설정(출퇴근·카운터·워터마크)만\n드라이브 백업에서 복원합니다.'
             : '드라이브의 ${_scopeLabel(scope)}을(를) 로컬과 날짜 기준으로 병합합니다.\n'
-                '로컬에만 있는 데이터는 유지됩니다.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('복원'),
-          ),
-        ],
-      ),
+                '로컬에만 있는 데이터는 유지됩니다.',
+      confirmLabel: '복원',
     );
     if (confirmed != true || !context.mounted) return;
 

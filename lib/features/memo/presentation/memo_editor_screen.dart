@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'memo_provider.dart';
 import '../../../core/services/saf_service.dart';
+import '../../../core/widgets/confirm_dialog.dart';
 
 class MemoEditorScreen extends ConsumerStatefulWidget {
   final String filePath;
@@ -92,26 +93,13 @@ class _MemoEditorScreenState extends ConsumerState<MemoEditorScreen> {
     ref.invalidate(dayFileProvider(widget.filePath));
   }
 
-  Future<bool> _confirmDiscard() async {
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('변경 사항 버리기'),
-        content: const Text('저장하지 않은 변경 사항이 있습니다. 닫으시겠습니까?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('닫기'),
-          ),
-        ],
-      ),
-    );
-    return result ?? false;
-  }
+  Future<bool> _confirmDiscard() => ConfirmDialog.show(
+        context,
+        title: '변경 사항 버리기',
+        content: '저장하지 않은 변경 사항이 있습니다. 닫으시겠습니까?',
+        confirmLabel: '닫기',
+        isDestructive: true,
+      );
 
   Future<void> _onBack() async {
     if (!_modified) {

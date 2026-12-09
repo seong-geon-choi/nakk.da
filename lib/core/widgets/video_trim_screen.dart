@@ -7,6 +7,7 @@ import 'package:video_thumbnail/video_thumbnail.dart';
 import '../services/video_tools.dart';
 import '../utils/media_scanner.dart';
 import 'video_player_widget.dart' show videoEdits;
+import 'confirm_dialog.dart';
 
 /// 영상 자르기: 미리보기를 보며 시작·끝을 정해 원본을 바꾸거나(기본) 새 영상으로 저장.
 /// 재인코딩 없이 자르므로 시작점은 직전 키프레임(약 1초 이내)으로 맞춰진다.
@@ -103,19 +104,11 @@ class _VideoTrimScreenState extends State<VideoTrimScreen> {
 
   Future<void> _save({required bool replace}) async {
     if (replace) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          content: const Text('원본 영상을 자른 영상으로 바꿉니다.\n되돌릴 수 없습니다.'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text('취소')),
-            FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: const Text('바꾸기')),
-          ],
-        ),
+      final ok = await ConfirmDialog.show(
+        context,
+        content: '원본 영상을 자른 영상으로 바꿉니다.\n되돌릴 수 없습니다.',
+        confirmLabel: '바꾸기',
+        isDestructive: true,
       );
       if (ok != true) return;
     }

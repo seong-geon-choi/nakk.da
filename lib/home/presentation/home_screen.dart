@@ -202,31 +202,21 @@ Future<int> _runPhotoImport(
 
   // 50장 이상 추가 확인
   if (photos.length >= 50) {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('사진이 많습니다'),
-        content: Text('${photos.length}장의 사진이 검색됐습니다. 모두 추가하시겠습니까?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('추가')),
-        ],
-      ),
+    final ok = await ConfirmDialog.show(
+      context,
+      title: '사진이 많습니다',
+      content: '${photos.length}장의 사진이 검색됐습니다. 모두 추가하시겠습니까?',
+      confirmLabel: '추가',
     );
     if (ok != true || !context.mounted) return 0;
   }
 
   // 확인 다이얼로그
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (_) => AlertDialog(
-      title: const Text('사진 일괄 추가'),
-      content: Text('$dateStr에 촬영된 사진 ${photos.length}장을\n메모에 추가하시겠습니까?'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('추가')),
-      ],
-    ),
+  final confirmed = await ConfirmDialog.show(
+    context,
+    title: '사진 일괄 추가',
+    content: '$dateStr에 촬영된 사진 ${photos.length}장을\n메모에 추가하시겠습니까?',
+    confirmLabel: '추가',
   );
   if (confirmed != true || !context.mounted) return 0;
 
@@ -1574,22 +1564,10 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
   Future<void> _maybePromptUpdate() async {
     if (!await AppUpdateService.isUpdateAvailable()) return;
     if (!mounted) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('업데이트 안내'),
-        content: const Text('새로운 버전이 있습니다. 지금 업데이트할까요?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('확인'),
-          ),
-        ],
-      ),
+    final ok = await ConfirmDialog.show(
+      context,
+      title: '업데이트 안내',
+      content: '새로운 버전이 있습니다. 지금 업데이트할까요?',
     );
     if (!mounted) return;
     if (ok == true) {
@@ -1611,26 +1589,14 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
     }
     if (!needsSetup || !mounted) return;
     // 왜 필요한지 안내한 뒤 폴더 선택을 연다(무음으로 시스템 폴더 피커만 뜨면 혼란).
-    final ok = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        title: const Text('저장 폴더 설정 필요'),
-        content: const Text(
-          '메모와 사진을 저장할 폴더를 먼저 지정해야 합니다.\n'
+    final ok = await ConfirmDialog.show(
+      context,
+      title: '저장 폴더 설정 필요',
+      content: '메모와 사진을 저장할 폴더를 먼저 지정해야 합니다.\n'
           '지정하지 않으면 메모·사진이 저장되지 않습니다.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('나중에'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('폴더 선택'),
-          ),
-        ],
-      ),
+      confirmLabel: '폴더 선택',
+      cancelLabel: '나중에',
+      barrierDismissible: false,
     );
     if (ok == true && mounted) {
       await ref.read(settingsProvider.notifier).pickSaveFolder();
@@ -1771,22 +1737,11 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
     final result = await perm.request();
     if (result.isGranted) return true;
     if (result.isPermanentlyDenied && mounted) {
-      final goSettings = await showDialog<bool>(
-        context: context,
-        builder: (_) => AlertDialog(
-          title: Text('$label 권한 필요'),
-          content: Text('$label 권한이 거부되었습니다.\n설정에서 권한을 허용한 후 다시 시도해주세요.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('취소'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('설정 열기'),
-            ),
-          ],
-        ),
+      final goSettings = await ConfirmDialog.show(
+        context,
+        title: '$label 권한 필요',
+        content: '$label 권한이 거부되었습니다.\n설정에서 권한을 허용한 후 다시 시도해주세요.',
+        confirmLabel: '설정 열기',
       );
       if (goSettings == true) openAppSettings();
     }
@@ -1795,22 +1750,11 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
 
   Future<bool> _requireFolderSetup() async {
     if (ref.read(settingsProvider).valueOrNull?.needsFolderSetup != true) return true;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('저장 폴더 설정 필요'),
-        content: const Text('이 기능을 사용하려면 메모 저장 폴더를 먼저 설정해야 합니다.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('폴더 설정'),
-          ),
-        ],
-      ),
+    final confirmed = await ConfirmDialog.show(
+      context,
+      title: '저장 폴더 설정 필요',
+      content: '이 기능을 사용하려면 메모 저장 폴더를 먼저 설정해야 합니다.',
+      confirmLabel: '폴더 설정',
     );
     if (confirmed != true) return false;
     await ref.read(settingsProvider.notifier).pickSaveFolder();

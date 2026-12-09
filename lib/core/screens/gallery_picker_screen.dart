@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:photo_manager/photo_manager.dart';
+import '../widgets/confirm_dialog.dart';
 
 class _DateGroup {
   final String label;
@@ -226,19 +227,12 @@ class _GalleryPickerScreenState extends State<GalleryPickerScreen>
 
   Future<void> _deleteSelected() async {
     final count = _selected.length;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('삭제'),
-        content: Text('선택한 $count개를 영구적으로 삭제합니다.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text('삭제', style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          ),
-        ],
-      ),
+    final confirmed = await ConfirmDialog.show(
+      context,
+      title: '삭제',
+      content: '선택한 $count개를 영구적으로 삭제합니다.',
+      confirmLabel: '삭제',
+      isDestructive: true,
     );
     if (confirmed != true || !mounted) return;
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/widgets/confirm_dialog.dart';
 
 const _kLocationDisclosedKey = 'location_disclosure_accepted';
 
@@ -16,13 +17,10 @@ Future<bool> ensureLocationDisclosure(BuildContext context) async {
   if (prefs.getBool(_kLocationDisclosedKey) ?? false) return true;
   if (!context.mounted) return false;
 
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (dctx) => AlertDialog(
-      title: const Text('위치 정보 사용 안내'),
-      content: const SingleChildScrollView(
-        child: Text(
-          '낚.다는 낚시 기록을 위해 기기의 위치(GPS) 정보를 사용합니다.\n\n'
+  final ok = await ConfirmDialog.show(
+    context,
+    title: '위치 정보 사용 안내',
+    content: '낚.다는 낚시 기록을 위해 기기의 위치(GPS) 정보를 사용합니다.\n\n'
           '• 메모에 낚시 위치(GPS 좌표)를 기록합니다\n'
           '• 사진 워터마크에 촬영 지역(시/군/구/동)을 표시합니다\n'
           '• 현재 위치의 날씨·물때 정보를 제공합니다 — 이때 위치 좌표가 외부 '
@@ -35,19 +33,7 @@ Future<bool> ensureLocationDisclosure(BuildContext context) async {
           '있습니다.\n\n'
           '위치 관련 기능은 모두 선택 사항이며 설정에서 언제든 끌 수 있습니다.\n'
           '동의하시면 위치 권한 요청으로 진행합니다.',
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dctx).pop(false),
-          child: const Text('취소'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(dctx).pop(true),
-          child: const Text('동의'),
-        ),
-      ],
-    ),
+    confirmLabel: '동의',
   );
 
   if (ok == true) {

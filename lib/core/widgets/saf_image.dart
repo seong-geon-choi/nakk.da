@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/saf_service.dart';
+import 'confirm_dialog.dart';
 
 /// 사진 열기 실패(권한 부재) 안내 팝업을 앱 실행당 1회만 띄우기 위한 가드.
 /// 여러 사진 카드가 동시에 실패해도 팝업이 중복으로 뜨지 않게 한다.
@@ -178,26 +179,13 @@ class _SafImageState extends State<SafImage> {
     if (status.isGranted) return; // 권한 있음 → 파일 문제이므로 안내하지 않음
     _photoPermissionPromptShown = true;
     if (!context.mounted) return;
-    final goSettings = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('사진 접근 권한 필요'),
-        content: const Text(
-          '저장된 사진을 표시하려면 사진 접근 권한이 필요합니다.\n'
+    final goSettings = await ConfirmDialog.show(
+      context,
+      title: '사진 접근 권한 필요',
+      content: '저장된 사진을 표시하려면 사진 접근 권한이 필요합니다.\n'
           '설정에서 권한을 허용한 뒤 다시 실행해 주세요.\n\n'
           '설정 → 권한 → 사진 및 동영상 → 허용',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('설정 열기'),
-          ),
-        ],
-      ),
+      confirmLabel: '설정 열기',
     );
     if (goSettings == true) openAppSettings();
   }

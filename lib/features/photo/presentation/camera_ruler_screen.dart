@@ -17,6 +17,7 @@ import '../../../core/utils/watermark.dart';
 import '../../../core/utils/media_scanner.dart';
 import '../../../core/services/video_tools.dart';
 import '../../../core/services/app_channels.dart';
+import '../../../core/widgets/confirm_dialog.dart';
 
 /// 촬영 대기열 prefs 키 — camera_lock_host.dart의 kPendingShakePhotosKey와 동일해야 한다
 /// (원격 촬영이 흔들기 촬영과 같은 큐를 쓰도록).
@@ -602,22 +603,12 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
 
   /// 촬영 후 추가 촬영 여부를 묻는다. '돌아가기'면 누적 목록을 반환하며 화면을 닫는다.
   Future<void> _askContinue() async {
-    final again = await showDialog<bool>(
-      context: context,
+    final again = await ConfirmDialog.show(
+      context,
+      content: '사진 ${_captured.length}장 추가됨.\n더 찍으시겠어요?',
+      confirmLabel: '추가 촬영',
+      cancelLabel: '돌아가기',
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        content: Text('사진 ${_captured.length}장 추가됨.\n더 찍으시겠어요?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('돌아가기'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('추가 촬영'),
-          ),
-        ],
-      ),
     );
     if (again == true) return; // 계속 촬영(화면 유지)
     _finishWithCaptured();
