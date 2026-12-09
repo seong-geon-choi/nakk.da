@@ -1,7 +1,7 @@
-import 'dart:math' as math;
 
 import 'coast_locator.dart';
 import 'models/day_file.dart';
+import '../../../core/utils/geo.dart';
 
 /// 날짜 파일에 든 내용 요약 — 메모 화면에 안 보이는 카운터 기록·이동 경로까지 숫자로 보여 주어
 /// 지워도 되는 파일인지 판단하게 한다(파일 삭제 확인 창·메모 화면 아래 한 줄).
@@ -164,14 +164,3 @@ class DayFileDigest {
       ];
 }
 
-double distanceKm(double lat1, double lng1, double lat2, double lng2) {
-  const r = 6371.0;
-  final dLat = (lat2 - lat1) * math.pi / 180;
-  final dLng = (lng2 - lng1) * math.pi / 180;
-  final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
-      math.cos(lat1 * math.pi / 180) *
-          math.cos(lat2 * math.pi / 180) *
-          math.sin(dLng / 2) *
-          math.sin(dLng / 2);
-  return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
-}

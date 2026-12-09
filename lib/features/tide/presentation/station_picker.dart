@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../domain/models/tide_station.dart';
 import '../data/tide_station_data.dart';
+import '../../../core/utils/geo.dart';
 
 /// 조석 관측소 선택기. 현장 좌표([lat],[lng]) 기준 가까운 순으로 정렬해 보여주고,
 /// 이름 검색으로 좁힐 수 있다. 선택하면 그 [TideStation]을 돌려준다(취소 시 null).
@@ -52,7 +53,7 @@ class _StationPickerSheetState extends State<_StationPickerSheet> {
     super.initState();
     _sorted = kTideStations
         .map((s) => _StationDist(
-            s, _haversine(widget.lat, widget.lng, s.latitude, s.longitude)))
+            s, distanceKm(widget.lat, widget.lng, s.latitude, s.longitude)))
         .toList()
       ..sort((a, b) => a.distanceKm.compareTo(b.distanceKm));
     SharedPreferences.getInstance().then((p) {
@@ -181,17 +182,6 @@ class _StationPickerSheetState extends State<_StationPickerSheet> {
     );
   }
 
-  double _haversine(double lat1, double lng1, double lat2, double lng2) {
-    const r = 6371.0;
-    final dLat = (lat2 - lat1) * math.pi / 180;
-    final dLng = (lng2 - lng1) * math.pi / 180;
-    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
-        math.cos(lat1 * math.pi / 180) *
-            math.cos(lat2 * math.pi / 180) *
-            math.sin(dLng / 2) *
-            math.sin(dLng / 2);
-    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
-  }
 }
 
 class _StationDist {

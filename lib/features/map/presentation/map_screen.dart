@@ -38,6 +38,7 @@ import '../../../core/widgets/video_player_widget.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/ad_banner_slot.dart';
 import '../../../core/widgets/check_mark.dart';
+import '../../../core/utils/geo.dart';
 
 class MapScreen extends ConsumerStatefulWidget {
   final String? filePath;
@@ -1120,18 +1121,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
   // zoom 레벨 기준 겹침 판정 거리 (도 단위)
   double _thresholdDeg() => 0.0003 * math.pow(2.0, 15.0 - _zoom);
 
-  // 두 GPS 좌표 간 거리 (km, Haversine)
-  double _haversineKm(double lat1, double lng1, double lat2, double lng2) {
-    const r = 6371.0;
-    final dLat = (lat2 - lat1) * math.pi / 180;
-    final dLng = (lng2 - lng1) * math.pi / 180;
-    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
-        math.cos(lat1 * math.pi / 180) *
-            math.cos(lat2 * math.pi / 180) *
-            math.sin(dLng / 2) *
-            math.sin(dLng / 2);
-    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
-  }
 
   // 분 범위 [startMin, endMin]에 드는 이동경로 점들의 최초~최종 누적 이동거리(km).
   // 시각 순으로 정렬해 연속한 점 사이 거리를 합산한다.
@@ -1143,7 +1132,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
     var total = 0.0;
     for (var i = 1; i < pts.length; i++) {
-      total += _haversineKm(pts[i - 1].lat, pts[i - 1].lng, pts[i].lat, pts[i].lng);
+      total += distanceKm(pts[i - 1].lat, pts[i - 1].lng, pts[i].lat, pts[i].lng);
     }
     return total;
   }
@@ -1163,7 +1152,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ib < track.length) {
       return _alongTrackKm(track, ia, ib);
     }
-    return _haversineKm(
+    return distanceKm(
         _measurePoints[i].latitude, _measurePoints[i].longitude,
         _measurePoints[i + 1].latitude, _measurePoints[i + 1].longitude);
   }
@@ -1177,7 +1166,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
     double sum = 0;
     for (var i = a; i < b; i++) {
-      sum += _haversineKm(
+      sum += distanceKm(
           track[i].lat, track[i].lng, track[i + 1].lat, track[i + 1].lng);
     }
     return sum;

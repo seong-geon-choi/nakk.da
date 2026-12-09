@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+import '../../../core/utils/geo.dart';
 
 /// 지도 속도계용 현재 속도 계산(내비게이션처럼 1초마다 들어오는 위치 기준).
 ///
@@ -35,7 +35,7 @@ class SpeedMeter {
       } else if (_prev != null) {
         final dt = time.difference(_prev!.t).inMilliseconds / 1000.0;
         if (dt >= 0.5 && dt <= 10) {
-          kmh = _distanceM(_prev!.lat, _prev!.lng, lat, lng) / dt * 3.6;
+          kmh = distanceM(_prev!.lat, _prev!.lng, lat, lng) / dt * 3.6;
         }
       }
       _prev = (t: time, lat: lat, lng: lng);
@@ -62,15 +62,4 @@ class SpeedMeter {
     _prev = null;
   }
 
-  static double _distanceM(double lat1, double lng1, double lat2, double lng2) {
-    const r = 6371000.0;
-    final dLat = (lat2 - lat1) * math.pi / 180;
-    final dLng = (lng2 - lng1) * math.pi / 180;
-    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
-        math.cos(lat1 * math.pi / 180) *
-            math.cos(lat2 * math.pi / 180) *
-            math.sin(dLng / 2) *
-            math.sin(dLng / 2);
-    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
-  }
 }

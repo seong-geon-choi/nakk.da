@@ -5,6 +5,7 @@ import 'package:lunar/lunar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../domain/models/tide_station.dart';
 import 'tide_station_data.dart';
+import '../../../core/utils/geo.dart';
 
 class TideResult {
   final TideStation station;
@@ -54,7 +55,7 @@ class TideService {
   }) async {
     final when = date ?? DateTime.now();
     final chosen = station ?? _nearestStation(lat, lng);
-    final distKm = _haversine(lat, lng, chosen.latitude, chosen.longitude);
+    final distKm = distanceKm(lat, lng, chosen.latitude, chosen.longitude);
     final mulTaeLabel = _calcMulTaeLabel(when);
 
     final dateStr = _dateStr(when);
@@ -85,7 +86,7 @@ class TideService {
     TideStation nearest = kTideStations.first;
     double minDist = double.infinity;
     for (final s in kTideStations) {
-      final d = _haversine(lat, lng, s.latitude, s.longitude);
+      final d = distanceKm(lat, lng, s.latitude, s.longitude);
       if (d < minDist) {
         minDist = d;
         nearest = s;
@@ -94,17 +95,6 @@ class TideService {
     return nearest;
   }
 
-  double _haversine(double lat1, double lng1, double lat2, double lng2) {
-    const r = 6371.0;
-    final dLat = (lat2 - lat1) * pi / 180;
-    final dLng = (lng2 - lng1) * pi / 180;
-    final a = sin(dLat / 2) * sin(dLat / 2) +
-        cos(lat1 * pi / 180) *
-            cos(lat2 * pi / 180) *
-            sin(dLng / 2) *
-            sin(dLng / 2);
-    return r * 2 * atan2(sqrt(a), sqrt(1 - a));
-  }
 
   // 음력일 기반 물때 계산 (서해/인천식 7물때 체계)
   // 음력 10일=1물 … 22일=13물, 23일=조금, 24일=무시, 25일=다시 1물.
