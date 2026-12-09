@@ -12,6 +12,14 @@ class MediaGalleryItem {
   final String path;
   final bool isVideo;
   const MediaGalleryItem({required this.path, required this.isVideo});
+
+  /// 메모 항목의 사진·영상 경로 → 갤러리 항목(사진 우선). 둘 다 없으면 null.
+  static MediaGalleryItem? fromPaths(String? photoPath, String? videoPath) =>
+      photoPath != null
+          ? MediaGalleryItem(path: photoPath, isVideo: false)
+          : videoPath != null
+              ? MediaGalleryItem(path: videoPath, isVideo: true)
+              : null;
 }
 
 /// 전체화면 미디어 갤러리. 좌우 스와이프로 이전/다음(사진·동영상), 상단에 위치 표시.

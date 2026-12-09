@@ -1104,11 +1104,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final sorted = _points.toList()
       ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
     return [
-      for (final p in sorted)
-        if (p.photoPath != null)
-          MediaGalleryItem(path: p.photoPath!, isVideo: false)
-        else if (p.videoPath != null)
-          MediaGalleryItem(path: p.videoPath!, isVideo: true),
+      for (final p in sorted) ?MediaGalleryItem.fromPaths(p.photoPath, p.videoPath),
     ];
   }
 

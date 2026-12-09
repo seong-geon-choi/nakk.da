@@ -218,10 +218,7 @@ class _ResultList extends StatelessWidget {
     // 순차 스와이프할 수 있게 한다(날짜 경계 없이 검색 결과 전체).
     final galleryItems = <MediaGalleryItem>[
       for (final h in results)
-        if (h.entry.photoPath != null)
-          MediaGalleryItem(path: h.entry.photoPath!, isVideo: false)
-        else if (h.entry.videoPath != null)
-          MediaGalleryItem(path: h.entry.videoPath!, isVideo: true),
+        ?MediaGalleryItem.fromPaths(h.entry.photoPath, h.entry.videoPath),
     ];
     // 날짜별 그룹 헤더 + 엔트리 평탄 리스트
     final items = <dynamic>[];

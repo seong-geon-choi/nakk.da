@@ -118,10 +118,7 @@ Future<void> _shareDayMemo(
   // 보낼 사진·영상과 글·현장정보 카드 포함 여부를 고른다(기본 전체).
   final media = <MediaGalleryItem>[
     for (final b in blocks)
-      if (b is MemoEntry && b.photoPath != null)
-        MediaGalleryItem(path: b.photoPath!, isVideo: false)
-      else if (b is MemoEntry && b.videoPath != null)
-        MediaGalleryItem(path: b.videoPath!, isVideo: true),
+      if (b is MemoEntry) ?MediaGalleryItem.fromPaths(b.photoPath, b.videoPath),
   ];
   final pick = await SharePickSheet.show(
     context,
@@ -425,10 +422,7 @@ class _BodyState extends ConsumerState<_Body> {
     // 하루치 사진·동영상을 순서대로 모아 전체화면 갤러리(좌우 스와이프)에 넘긴다.
     final galleryItems = <MediaGalleryItem>[
       for (final b in dayFile.blocks)
-        if (b is MemoEntry && b.photoPath != null)
-          MediaGalleryItem(path: b.photoPath!, isVideo: false)
-        else if (b is MemoEntry && b.videoPath != null)
-          MediaGalleryItem(path: b.videoPath!, isVideo: true),
+        if (b is MemoEntry) ?MediaGalleryItem.fromPaths(b.photoPath, b.videoPath),
     ];
     // 알림 조과 기록(quickCatch)은 목록에서 숨긴다. 편집/삭제는 원본 blocks 인덱스를
     // 쓰므로, 숨긴 뒤에도 보이는 항목의 원본 인덱스를 보존한다.
