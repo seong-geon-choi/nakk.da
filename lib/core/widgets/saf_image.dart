@@ -28,6 +28,47 @@ class SafImage extends StatefulWidget {
     this.onTap,
   });
 
+  /// 사진 바이트 읽기(위젯 없이). 썸네일 캐시 등에서 SafImage와 같은 경로 해석을 쓰려고 둔다.
+  /// 절대경로는 직접 File → MediaStore → 백업 photos/ 사본 순, 상대경로는 SAF 또는 로컬 폴더.
+  static Future<Uint8List?> readBytes(String photoPath, String savePath) async {
+    if (isAbsolute(photoPath)) return _readAbsolute(photoPath, savePath);
+    try {
+      if (SafService.isSafUri(savePath)) {
+        return await SafService().readSafImage(savePath, photoPath);
+      }
+      final f = File('$savePath/$photoPath');
+      return f.existsSync() ? await f.readAsBytes() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Uint8List?> _readAbsolute(String absPath, String savePath) async {
+    Uint8List? b;
+    // 1) 직접 File 읽기(같은 기기·같은 UID면 성공)
+    try {
+      final f = File(absPath);
+      if (f.existsSync()) b = await f.readAsBytes();
+    } catch (_) {}
+    // 2) MediaStore(소유자와 무관하게 읽힘 — 재설치 UID 변경 폴백)
+    if (b == null || b.isEmpty) {
+      b = await SafService().readImageViaMediaStore(absPath);
+    }
+    // 3) 백업이 받아둔 SAF/로컬 photos/ 사본(다른 기기 복원 시)
+    if (b == null || b.isEmpty) {
+      final sub = 'photos/${absPath.split('/').last}';
+      try {
+        if (SafService.isSafUri(savePath)) {
+          b = await SafService().readSafImage(savePath, sub);
+        } else {
+          final f = File('$savePath/$sub');
+          if (f.existsSync()) b = await f.readAsBytes();
+        }
+      } catch (_) {}
+    }
+    return b;
+  }
+
   static bool isAbsolute(String path) =>
       path.startsWith('/') || RegExp(r'^[A-Za-z]:[/\\]').hasMatch(path);
 
@@ -82,28 +123,7 @@ class _SafImageState extends State<SafImage> {
 
   Future<void> _loadAbsolute(String absPath) async {
     setState(() => _loading = true);
-    Uint8List? b;
-    // 1) 직접 File 읽기(같은 기기·같은 UID면 성공)
-    try {
-      final f = File(absPath);
-      if (f.existsSync()) b = await f.readAsBytes();
-    } catch (_) {}
-    // 2) MediaStore(소유자와 무관하게 읽힘 — 재설치 UID 변경 폴백)
-    if (b == null || b.isEmpty) {
-      b = await SafService().readImageViaMediaStore(absPath);
-    }
-    // 3) 백업이 받아둔 SAF/로컬 photos/ 사본(다른 기기 복원 시)
-    if (b == null || b.isEmpty) {
-      final sub = 'photos/${absPath.split('/').last}';
-      try {
-        if (SafService.isSafUri(widget.savePath)) {
-          b = await SafService().readSafImage(widget.savePath, sub);
-        } else {
-          final f = File('${widget.savePath}/$sub');
-          if (f.existsSync()) b = await f.readAsBytes();
-        }
-      } catch (_) {}
-    }
+    final b = await SafImage._readAbsolute(absPath, widget.savePath);
     if (!mounted) return;
     setState(() { _bytes = b; _loading = false; });
     // 전부 실패 + 미디어 권한 부재면 설정 안내 1회.

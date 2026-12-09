@@ -154,8 +154,26 @@ String resolveVideoPath(String videoPath, String savePath) {
   return videoPath;
 }
 
+/// 만든 썸네일을 기억해 같은 영상을 다시 그릴 때(목록 다시 열기 등) 추출을 반복하지 않는다.
+/// 최근 200개까지(썸네일 하나 수십 KB). 실패(null)는 기억하지 않는다.
+final _thumbCache = <String, Future<Uint8List?>>{};
+
+Future<Uint8List?> _getThumbnail(String videoPath) {
+  final hit = _thumbCache.remove(videoPath);
+  if (hit != null) return _thumbCache[videoPath] = hit; // 최근 사용으로 뒤로
+  if (_thumbCache.length >= 200) _thumbCache.remove(_thumbCache.keys.first);
+  final f = _makeThumbnail(videoPath);
+  _thumbCache[videoPath] = f;
+  f.then((b) {
+    if (b == null && identical(_thumbCache[videoPath], f)) {
+      _thumbCache.remove(videoPath);
+    }
+  });
+  return f;
+}
+
 /// content:// URI는 photo_manager로 썸네일 생성, 그 외는 VideoThumbnail 사용.
-Future<Uint8List?> _getThumbnail(String videoPath) async {
+Future<Uint8List?> _makeThumbnail(String videoPath) async {
   if (videoPath.startsWith('content://')) {
     try {
       final id = videoPath.split('/').last;

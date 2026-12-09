@@ -115,6 +115,30 @@ class SafService {
     return (lat: lat, lng: lng);
   }
 
+  /// 영상(파일 경로 또는 content URI) 메타데이터의 촬영 위치 읽기
+  Future<({double lat, double lng})?> readVideoGpsFromPath(String path) async {
+    try {
+      final result = await _channel
+          .invokeMapMethod<String, dynamic>('readVideoGps', {'path': path});
+      final lat = (result?['lat'] as num?)?.toDouble();
+      final lng = (result?['lng'] as num?)?.toDouble();
+      if (lat == null || lng == null) return null;
+      return (lat: lat, lng: lng);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 영상(파일 경로 또는 content URI)의 촬영 시각. 없으면 null.
+  Future<DateTime?> readVideoDateFromPath(String path) async {
+    try {
+      final ms = await _channel.invokeMethod<int>('readVideoDate', {'path': path});
+      return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 로컬 파일 경로에서 EXIF 촬영일시 문자열("yyyy:MM:dd HH:mm:ss") 읽기
   /// (Android native ExifInterface 사용 — Dart exif 패키지보다 OEM 신뢰성 높음)
   Future<String?> readExifDateTimeFromPath(String filePath) async {

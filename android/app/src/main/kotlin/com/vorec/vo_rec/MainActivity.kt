@@ -537,6 +537,57 @@ class MainActivity : FlutterActivity() {
                             result.success(null)
                         }
                     }
+                    "readVideoGps" -> {
+                        // 영상 메타데이터의 촬영 위치(ISO 6709, 예: "+37.5665+126.9780/").
+                        // 갤러리 영상은 content URI → ACCESS_MEDIA_LOCATION으로 원본을 열어야 위치가 남아 있다.
+                        val path = call.argument<String>("path")
+                            ?: return@setMethodCallHandler result.error("ARG", "path missing", null)
+                        val mmr = android.media.MediaMetadataRetriever()
+                        try {
+                            openVideoRetriever(mmr, path)
+                            val loc = mmr.extractMetadata(
+                                android.media.MediaMetadataRetriever.METADATA_KEY_LOCATION)
+                            val m = loc?.let {
+                                Regex("""^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)""").find(it.trim())
+                            }
+                            val lat = m?.groupValues?.get(1)?.toDoubleOrNull()
+                            val lng = m?.groupValues?.get(2)?.toDoubleOrNull()
+                            if (lat == null || lng == null || (lat == 0.0 && lng == 0.0)) {
+                                result.success(null)
+                            } else {
+                                result.success(mapOf("lat" to lat, "lng" to lng))
+                            }
+                        } catch (e: Exception) {
+                            android.util.Log.w("ExifGps", "video GPS read failed: ${e.message}")
+                            result.success(null)
+                        } finally {
+                            try { mmr.release() } catch (_: Exception) {}
+                        }
+                    }
+                    "readVideoDate" -> {
+                        // 영상 촬영 시각(METADATA_KEY_DATE, 예: "20261020T030000.000Z", UTC) → epoch ms.
+                        val path = call.argument<String>("path")
+                            ?: return@setMethodCallHandler result.error("ARG", "path missing", null)
+                        val mmr = android.media.MediaMetadataRetriever()
+                        try {
+                            openVideoRetriever(mmr, path)
+                            val raw = mmr.extractMetadata(
+                                android.media.MediaMetadataRetriever.METADATA_KEY_DATE)
+                            val m = raw?.let { Regex("""^(\d{8}T\d{6})(?:\.\d+)?(Z?)""").find(it.trim()) }
+                            val ms = m?.let {
+                                val fmt = java.text.SimpleDateFormat("yyyyMMdd'T'HHmmss", java.util.Locale.US)
+                                // 'Z'가 없으면 기기 시간대로 해석
+                                if (it.groupValues[2] == "Z") fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                fmt.parse(it.groupValues[1])?.time
+                            }
+                            // 1904/1970 같은 빈 값은 무시
+                            result.success(if (ms != null && ms > 946684800000L) ms else null)
+                        } catch (e: Exception) {
+                            result.success(null)
+                        } finally {
+                            try { mmr.release() } catch (_: Exception) {}
+                        }
+                    }
                     "readExifDateTime" -> {
                         val path = call.argument<String>("path")
                             ?: return@setMethodCallHandler result.error("ARG", "path missing", null)
@@ -1387,6 +1438,21 @@ class MainActivity : FlutterActivity() {
             } else {
                 pending?.success(null)  // 취소
             }
+        }
+    }
+
+    /** 영상 메타데이터 읽기용으로 연다. 갤러리 content URI는 원본(위치 포함)으로 연다. */
+    private fun openVideoRetriever(mmr: android.media.MediaMetadataRetriever, path: String) {
+        if (path.startsWith("content://")) {
+            val uri = android.net.Uri.parse(path)
+            val src = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                    MediaStore.setRequireOriginal(uri) else uri
+            } catch (_: Exception) { uri }
+            try { mmr.setDataSource(this, src) }
+            catch (_: Exception) { mmr.setDataSource(this, uri) }
+        } else {
+            mmr.setDataSource(path)
         }
     }
 

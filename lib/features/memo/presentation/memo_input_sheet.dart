@@ -143,6 +143,7 @@ class MemoInputSheet extends ConsumerStatefulWidget {
     double? length;
     ({double lat, double lng})? gps;
     String? exifSourcePath;
+    DateTime? videoTimestamp;
 
     if (source == PhotoSource.arCamera) {
       // 가족 정책(AR 특별 제한): AR 섹션 시작 즉시 안전 경고 표시.
@@ -245,6 +246,8 @@ class MemoInputSheet extends ConsumerStatefulWidget {
         final savedPath = await MemoInputSheet.copyGalleryVideo(single.path, settings?.savePath ?? '');
         if (savedPath == null) return null;
         path = savedPath;
+        gps = await readVideoGps(single.path);
+        videoTimestamp = await readVideoTimestamp(single.path);
       } else {
         exifSourcePath = single.path;
         path = single.path; // 원본 경로 직접 참조 (복사 없음)
@@ -252,7 +255,7 @@ class MemoInputSheet extends ConsumerStatefulWidget {
     }
 
     // EXIF GPS·촬영 시간 (사진 전용)
-    DateTime? timestamp;
+    DateTime? timestamp = videoTimestamp;
     if (exifSourcePath != null) {
       gps ??= await readExifGps(exifSourcePath);
       timestamp = await readExifTimestamp(exifSourcePath);

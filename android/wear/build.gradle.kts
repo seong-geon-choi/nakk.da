@@ -62,7 +62,12 @@ android {
         }
         release {
             signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
+            // 코드·리소스 축소(R8): 설치 크기 19MB→2.4MB, 첫 실행 약 21% 빠름, 메모리 −41%
+            // (2026-12-09 에뮬레이터 측정). 디버그 빌드는 축소하지 않으므로 제출 전 릴리스 빌드로
+            // 폰 연동 기능을 점검한다(dev-docs/wear-release-checklist.md).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
 }

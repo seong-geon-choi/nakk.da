@@ -2422,7 +2422,7 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
     bool savedToPhotoDate = false;
     String? photoFilePath;
 
-    if (!result.isVideo && result.timestamp != null) {
+    if (result.timestamp != null) {
       final filename = _filePath.replaceAll('\\', '/').split('/').last;
       final screenDate = FileNameParser.parseDate(filename);
       final photoDate = result.timestamp!;
@@ -2492,6 +2492,13 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
         ts = await readExifTimestamp(it.path) ?? ts;
         if (lat == null || lng == null) {
           final gps = await readExifGps(it.path);
+          lat = gps?.lat;
+          lng = gps?.lng;
+        }
+      } else {
+        ts = await readVideoTimestamp(it.path) ?? ts;
+        if (lat == null || lng == null) {
+          final gps = await readVideoGps(it.path);
           lat = gps?.lat;
           lng = gps?.lng;
         }

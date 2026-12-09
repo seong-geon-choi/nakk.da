@@ -25,6 +25,8 @@ import '../../../core/utils/file_name_parser.dart';
 import '../../../core/services/saf_service.dart';
 import '../data/favorite_store.dart';
 import 'favorite_category_ui.dart';
+import 'photo_map_layer.dart';
+import '../../file_list/presentation/file_list_provider.dart';
 import '../../backup/presentation/backup_provider.dart';
 import '../../../core/services/tracking_service.dart';
 import '../../../core/services/catch_events_service.dart';
@@ -75,6 +77,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
   int _baseMap = 0;
   static const _baseMapNames = ['표준', '위성', '해양'];
   bool _showCatchChart = false; // 조과 보기: 조위+시간당 조과 차트 패널
+  // 사진 지도: 모든 메모의 사진·영상을 좌표로 모아 열지도·썸네일로 표시(날짜와 무관).
+  bool _showPhotoMap = false;
+  bool _photoLoading = false;
+  List<GeoMedia> _photoAll = const [];
+  MonthRange? _photoRange; // null = 전체 기간
+  static const _kPhotoRange = 'map_photo_range';
   bool _showCatchPoints = false; // 조과 마커 표시(그래프 창과 독립)
   Set<String> _hiddenCatchSpecies = {}; // 차트 범례에서 숨긴 어종(지도 마커도 숨김)
   // 조과 차트 패널 위치(드래그 이동, prefs 저장). left=null이면 기본(하단 중앙),
@@ -965,6 +973,72 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   // 모든 즐겨찾기가 한 화면에 보이도록 위치·배율 조정(1개면 그 위치를 줌 15로).
+  /// 사진 지도 켜기/끄기. 켤 때 전체 메모에서 사진·영상을 모으고 보이는 범위로 맞춘다.
+  Future<void> _togglePhotoMap() async {
+    if (_showPhotoMap) {
+      setState(() => _showPhotoMap = false);
+      _showToastMessage('사진 지도 숨김');
+      return;
+    }
+    if (_photoLoading) return;
+    setState(() {
+      _photoLoading = true;
+      _showTimeFilter = false; // 위쪽 자리를 기간 막대가 쓴다
+    });
+    _showToastMessage('사진·영상을 모으는 중…');
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_kPhotoRange)?.split('-');
+      final all = await PhotoMapLoader.load(
+          ref.read(fileListRepositoryProvider),
+          ref.read(memoRepositoryProvider),
+          _savePath);
+      if (!mounted) return;
+      MonthRange? range = saved != null && saved.length == 2
+          ? (int.parse(saved[0]), int.parse(saved[1]))
+          : null;
+      // 저장된 기간에 사진이 없으면(그 메모를 지운 경우 등) 전체로 시작.
+      if (range != null && filterByMonths(all, range).isEmpty) range = null;
+      setState(() {
+        _photoAll = all;
+        _photoRange = range;
+        _showPhotoMap = true;
+      });
+      if (all.isEmpty) {
+        _showToastMessage('사진·영상이 있는 메모가 없습니다');
+      } else {
+        _fitPhotos();
+      }
+    } catch (_) {
+      if (mounted) _showToastMessage('사진을 불러오지 못했습니다');
+    } finally {
+      if (mounted) setState(() => _photoLoading = false);
+    }
+  }
+
+  void _setPhotoRange(MonthRange? r) {
+    setState(() => _photoRange = r);
+    SharedPreferences.getInstance().then((p) => r == null
+        ? p.remove(_kPhotoRange)
+        : p.setString(_kPhotoRange, '${r.$1}-${r.$2}'));
+    _fitPhotos();
+  }
+
+  /// 고른 기간의 좌표 있는 사진이 한 화면에 들어오게 맞춘다.
+  void _fitPhotos() {
+    final pts = [
+      for (final m in filterByMonths(_photoAll, _photoRange))
+        if (m.hasGps) m.latLng
+    ];
+    if (pts.isEmpty) return;
+    _mapController.fitCamera(CameraFit.coordinates(
+      coordinates: pts,
+      // 위쪽은 기간 막대(약 130) 아래로.
+      padding: const EdgeInsets.fromLTRB(60, 170, 70, 60),
+      maxZoom: 15,
+    ));
+  }
+
   void _fitFavorites() {
     final favs = _visibleFavorites;
     if (favs.isEmpty) return;
@@ -2334,6 +2408,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // 라인·거리용 메모 배치는 실제 좌표 그대로(분산 없음). 마커 표시는 클러스터로.
     final placed = [for (final p in fPoints) _PlacedPoint(p, p.lat, p.lng)];
     final memoClusters = _clusterMemoPoints(fPoints);
+    // 사진 지도에 올릴 항목(고른 기간)
+    final photoShown = _showPhotoMap
+        ? filterByMonths(_photoAll, _photoRange)
+        : const <GeoMedia>[];
     // 같은 자리에 겹친 서로 다른 종류는 항상 부채꼴로 펼친다. labelPoints = 겹치지
     // 않은 단독 지점(시간 라벨 대상).
     final clusterMarkers = <Marker>[];
@@ -2770,6 +2848,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 ]),
               // 지점 마커: 같은 종류는 묶음(개수), 겹친 다른 종류는 부채꼴로 펼침.
               MarkerLayer(markers: clusterMarkers),
+              // 사진 지도: 썸네일 묶음(확대할수록 펼쳐짐, 누르면 그 묶음 + 화면 안 사진 목록).
+              if (_showPhotoMap)
+                PhotoClusterLayer(
+                  items: photoShown,
+                  savePath: _savePath,
+                  onTap: (tapped, others) => showPhotoListSheet(
+                      context, tapped, _savePath,
+                      others: others),
+                ),
               // 시간 표시: 겹치지 않은 단독 지점에만(묶음·펼침 지점은 시트/선택으로 확인)
               if (_showTimes)
                 MarkerLayer(
@@ -3050,7 +3137,19 @@ class _MapScreenState extends ConsumerState<MapScreen>
               ),
             ),
           // 시간대 필터 바(상단): 하나의 RangeSlider로 시작·종료 시간 동시 설정.
-          if (_showTimeFilter && dataRange != null)
+          // 사진 지도 기간 막대(첫 기록 달 ~ 이번 달)
+          if (_showPhotoMap)
+            Positioned(
+              top: 8,
+              left: 8,
+              right: 56,
+              child: PhotoPeriodBar(
+                all: _photoAll,
+                range: _photoRange,
+                onChanged: _setPhotoRange,
+              ),
+            ),
+          if (_showTimeFilter && dataRange != null && !_showPhotoMap)
             Positioned(
               top: 8,
               left: 8,
@@ -3306,6 +3405,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
                               }
                             : () => _showToastMessage('이동 경로 기록이 없습니다'),
                       ),
+                    // 사진 지도(모든 메모의 사진·영상, 기간 선택)
+                    _toolBtn(
+                      _showPhotoMap
+                          ? Icons.photo_library
+                          : Icons.photo_library_outlined,
+                      _showPhotoMap
+                          ? Theme.of(context).colorScheme.primary
+                          : null,
+                      _togglePhotoMap,
+                    ),
                     _divider(),
                     // ── 연결(보이는 마커를 시간순 한 줄로) + 거리 ──
                     _toolBtn(

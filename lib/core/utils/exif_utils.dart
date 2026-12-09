@@ -45,3 +45,11 @@ DateTime? _parseExifDateTime(String? raw) {
 /// Android native ExifInterface 사용 (Dart exif 패키지보다 삼성 등 OEM 포맷에 신뢰성 높음)
 Future<({double lat, double lng})?> readExifGps(String imagePath) =>
     SafService().readExifGpsFromPath(imagePath);
+
+/// 영상 메타데이터의 촬영 위치(갤러리 content URI·파일 경로 모두). 없으면 null.
+Future<({double lat, double lng})?> readVideoGps(String videoPath) =>
+    SafService().readVideoGpsFromPath(videoPath);
+
+/// 영상 촬영 시각(갤러리 content URI·파일 경로 모두). 없으면 null.
+Future<DateTime?> readVideoTimestamp(String videoPath) =>
+    SafService().readVideoDateFromPath(videoPath);
