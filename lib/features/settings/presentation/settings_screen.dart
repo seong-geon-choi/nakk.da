@@ -27,6 +27,7 @@ import '../../tide/data/tide_alarm_service.dart';
 import '../../tide/presentation/tide_alarm_settings_screen.dart';
 import '../../permission/presentation/permission_items.dart';
 import '../../../core/widgets/confirm_dialog.dart';
+import '../../../core/widgets/app_toast.dart';
 
 /// 사용 설명서(GitHub Pages, 저장소 docs/).
 const _kManualUrl = 'https://seong-geon-choi.github.io/nakk.da/';
@@ -62,11 +63,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     if (on && !await Permission.notification.isGranted) {
       final r = await Permission.notification.request();
       if (!r.isGranted && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('알림 권한이 없어 물때 알림을 보낼 수 없습니다. 설정에서 알림을 허용해 주세요.'),
-          ),
-        );
+        showAppToast(context, '알림 권한이 없어 물때 알림을 보낼 수 없습니다. 설정에서 알림을 허용해 주세요.');
       }
     }
     final s = await TideAlarmSettings.load();
@@ -265,11 +262,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                             .read(backupProvider.notifier)
                             .enableBackup();
                         if (!result.ok && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                                content:
-                                    Text('구글 로그인 실패: ${result.error}')),
-                          );
+                          showAppToast(context, '구글 로그인 실패: ${result.error}');
                         }
                       } else {
                         await ref.read(backupProvider.notifier).disableBackup();
@@ -437,8 +430,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                 final ok = await launchUrl(Uri.parse(_kManualUrl),
                     mode: LaunchMode.externalApplication);
                 if (!ok && context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('사용 설명서를 열 수 없습니다')));
+                  showAppToast(context, '사용 설명서를 열 수 없습니다');
                 }
               },
             ),
@@ -552,17 +544,13 @@ class _FishSpeciesSubScreenState extends ConsumerState<_FishSpeciesSubScreen> {
     if (name.isEmpty) return;
     final list = ref.read(settingsProvider).valueOrNull?.fishSpecies ?? const [];
     if (list.contains(name)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('이미 있는 어종입니다: $name')),
-      );
+      showAppToast(context, '이미 있는 어종입니다: $name');
       return;
     }
     await ref.read(settingsProvider.notifier).addFishSpecies(name);
     _addCtrl.clear();
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('추가됨: $name'), duration: const Duration(seconds: 1)),
-      );
+      showAppToast(context, '추가됨: $name', duration: const Duration(seconds: 1));
     }
   }
 
@@ -1180,34 +1168,23 @@ Future<void> _cleanUnusedPhotos(BuildContext context, WidgetRef ref) async {
   final settings = ref.read(settingsProvider).valueOrNull;
   if (settings == null) return;
 
-  ScaffoldMessenger.of(context).showSnackBar(
-    const SnackBar(
-      content: Text('사진 정리 중...'),
-      duration: Duration(minutes: 1),
-    ),
-  );
+  showAppToast(context, '사진 정리 중...', progress: true);
 
   final count = await ref
       .read(fileListRepositoryProvider)
       .cleanUnusedPhotos(settings.savePath);
 
-  if (context.mounted) {
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('$count개 사진 삭제 완료')),
-    );
-  }
+  hideAppToast();
+  if (context.mounted) showAppToast(context, '$count개 사진 삭제 완료');
 }
 
 /// 홈화면에 '조과 카운터' 고정 바로가기 추가 요청(시스템 확인 대화상자가 뜸).
 Future<void> _createCounterShortcut(BuildContext context) async {
   final ok = await CatchLogService().createCounterShortcut();
   if (!context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-    content: Text(ok
+  showAppToast(context, ok
         ? '홈화면 추가 요청을 보냈어요. 화면 안내에서 "추가"를 눌러주세요.'
-        : '이 기기(런처)에서는 홈화면 바로가기 추가를 지원하지 않아요.'),
-  ));
+        : '이 기기(런처)에서는 홈화면 바로가기 추가를 지원하지 않아요.');
 }
 
 /// 조과 기록 어종 2개를 편집하는 다이얼로그. (카운터 숫자판 스킨은 카운터 화면에서 스와이프로 변경)
@@ -1534,19 +1511,15 @@ class _CatchSoundScreenState extends State<_CatchSoundScreen> {
           break;
         }
       }
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(dupLabel.isNotEmpty
+      showAppToast(context, dupLabel.isNotEmpty
             ? '이미 "$dupLabel"로 등록된 미디어예요.'
-            : '이미 등록된 미디어예요.'),
-      ));
+            : '이미 등록된 미디어예요.');
       return;
     }
     final stored = await BtRemoteService.importSoundFile(file.path!, file.name);
     if (!mounted) return;
     if (stored == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('미디어 파일을 불러오지 못했어요.')),
-      );
+      showAppToast(context, '미디어 파일을 불러오지 못했어요.');
       return;
     }
     setState(() => list.add(_EditSound.audio(stored, file.name)));
@@ -1565,9 +1538,7 @@ class _CatchSoundScreenState extends State<_CatchSoundScreen> {
     final stored = await BtRemoteService.importSoundFile(file.path!, file.name);
     if (!mounted) return;
     if (stored == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('미디어 파일을 불러오지 못했어요.')),
-      );
+      showAppToast(context, '미디어 파일을 불러오지 못했어요.');
       return;
     }
     if (index < list.length) {
@@ -2005,22 +1976,16 @@ class _RemoteKeyMappingScreenState extends State<_RemoteKeyMappingScreen> {
       }
     }
     if (dupAction != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('이 버튼은 이미 "${_actionLabel(dupAction)}"에 등록되어 있어요. '
-            '다른 버튼을 사용하거나, 그 등록을 먼저 해제하세요.'),
-        duration: const Duration(seconds: 5),
-      ));
+      showAppToast(context, '이 버튼은 이미 "${_actionLabel(dupAction)}"에 등록되어 있어요. '
+            '다른 버튼을 사용하거나, 그 등록을 먼저 해제하세요.', duration: const Duration(seconds: 5));
       return;
     }
     await BtRemoteService.setKey(action, code);
     if (!mounted) return;
     setState(() => _map[action] = code);
     if (!isMedia) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('이 버튼은 미디어 키가 아니라서 화면이 꺼지면 동작하지 않을 수 있어요. '
-            '(카운터 화면이 켜져 있을 때만 동작)'),
-        duration: Duration(seconds: 5),
-      ));
+      showAppToast(context, '이 버튼은 미디어 키가 아니라서 화면이 꺼지면 동작하지 않을 수 있어요. '
+            '(카운터 화면이 켜져 있을 때만 동작)', duration: const Duration(seconds: 5));
     }
   }
 
@@ -2157,9 +2122,7 @@ Future<void> _openMemoEditor(BuildContext context, WidgetRef ref) async {
   if (!context.mounted) return;
 
   if (files.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('저장된 메모 파일이 없습니다')),
-    );
+    showAppToast(context, '저장된 메모 파일이 없습니다');
     return;
   }
 
@@ -2760,9 +2723,7 @@ class _SupportItem extends StatelessWidget {
         final uri = Uri.parse(url);
         if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
           if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('카카오페이를 열 수 없습니다')),
-            );
+            showAppToast(context, '카카오페이를 열 수 없습니다');
           }
         }
       },
@@ -2957,9 +2918,7 @@ class _BackupSubScreen extends ConsumerWidget {
   Future<void> _showBackupDialog(
       BuildContext context, WidgetRef ref, _SyncScope scope, String savePath) async {
     if (scope != _SyncScope.settings && savePath.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('먼저 메모 저장 위치를 설정해 주세요')),
-      );
+      showAppToast(context, '먼저 메모 저장 위치를 설정해 주세요');
       return;
     }
     final confirmed = await ConfirmDialog.show(
@@ -2974,36 +2933,26 @@ class _BackupSubScreen extends ConsumerWidget {
     if (scope == _SyncScope.settings) {
       final r = await notifier.backupSettingsOnly();
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(r.skippedNoWifi
+      showAppToast(context, r.skippedNoWifi
             ? 'Wi-Fi에 연결되지 않아 백업을 건너뜁니다'
-            : (r.ok ? '설정 백업 완료' : '백업 실패')),
-      ));
+            : (r.ok ? '설정 백업 완료' : '백업 실패'));
       return;
     }
     final result = await notifier.backupAll(savePath);
     if (!context.mounted) return;
     if (result.skippedNoWifi) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Wi-Fi에 연결되지 않아 백업을 건너뜁니다')),
-      );
+      showAppToast(context, 'Wi-Fi에 연결되지 않아 백업을 건너뜁니다');
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(
-          result.skipped > 0
+      showAppToast(context, result.skipped > 0
               ? '${result.succeeded}개 업로드, ${result.skipped}개 이미 최신 상태'
-              : '${result.succeeded}/${result.total}개 파일 백업 완료',
-        )),
-      );
+              : '${result.succeeded}/${result.total}개 파일 백업 완료');
     }
   }
 
   Future<void> _showRestoreDialog(
       BuildContext context, WidgetRef ref, _SyncScope scope, String savePath) async {
     if (scope != _SyncScope.settings && savePath.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('먼저 메모 저장 위치를 설정해 주세요')),
-      );
+      showAppToast(context, '먼저 메모 저장 위치를 설정해 주세요');
       return;
     }
     final confirmed = await ConfirmDialog.show(
@@ -3023,18 +2972,14 @@ class _BackupSubScreen extends ConsumerWidget {
         final r = await notifier.restoreSettingsOnly();
         if (!context.mounted) return;
         if (!r.any) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('복원할 설정 백업이 없습니다')),
-          );
+          showAppToast(context, '복원할 설정 백업이 없습니다');
           return;
         }
         final parts = <String>[];
         if (r.commuteRestored) parts.add('출퇴근');
         if (r.counterRestored) parts.add('카운터');
         if (r.watermarkRestored) parts.add('워터마크');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${parts.join(', ')} 설정 복원 완료')),
-        );
+        showAppToast(context, '${parts.join(', ')} 설정 복원 완료');
         return;
       }
       final result = await notifier.restore(savePath);
@@ -3047,14 +2992,10 @@ class _BackupSubScreen extends ConsumerWidget {
       if (result.counterRestored) parts.add('카운터 설정 복원');
       if (result.watermarkRestored) parts.add('워터마크 복원');
       final extra = parts.isNotEmpty ? ', ${parts.join(', ')}' : '';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('메모 ${result.filesRestored}개 복원$extra')),
-      );
+      showAppToast(context, '메모 ${result.filesRestored}개 복원$extra');
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('복원 실패: $e')),
-        );
+        showAppToast(context, '복원 실패: $e');
       }
     }
   }

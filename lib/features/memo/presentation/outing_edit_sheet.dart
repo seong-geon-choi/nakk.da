@@ -6,6 +6,7 @@ import '../../tide/domain/models/tide_station.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/widgets/tide_curve_graph.dart';
 import '../domain/models/outing_info.dart';
+import '../../../core/widgets/app_toast.dart';
 
 /// 출조일을 연-월-일(요일) 형태로 포맷 (예: 2026-07-03(금)).
 String _fmtOutingDate(DateTime d) {
@@ -829,8 +830,7 @@ class _OutingEditSheetState extends ConsumerState<OutingEditSheet> {
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('저장 실패: $e')));
+        showAppToast(context, '저장 실패: $e');
       }
     } finally {
       if (mounted) setState(() => _saving = false);

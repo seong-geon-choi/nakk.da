@@ -8,6 +8,7 @@ import '../services/video_tools.dart';
 import '../utils/media_scanner.dart';
 import 'video_player_widget.dart' show videoEdits;
 import 'confirm_dialog.dart';
+import 'app_toast.dart';
 
 /// 영상 자르기: 미리보기를 보며 시작·끝을 정해 원본을 바꾸거나(기본) 새 영상으로 저장.
 /// 재인코딩 없이 자르므로 시작점은 직전 키프레임(약 1초 이내)으로 맞춰진다.
@@ -113,7 +114,6 @@ class _VideoTrimScreenState extends State<VideoTrimScreen> {
       if (ok != true) return;
     }
     if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
     final nav = Navigator.of(context);
     await _c.pause();
     setState(() => _saving = true);
@@ -130,16 +130,21 @@ class _VideoTrimScreenState extends State<VideoTrimScreen> {
       } else {
         final saved = await saveToGallery(out);
         if (saved != null) File(out).delete().catchError((_) => File(out));
-        messenger.showSnackBar(SnackBar(
-            content: Text(saved != null ? '새 영상으로 저장했습니다(DCIM/nakkda)' : '저장 실패')));
+        // 토스트는 화면 위 공용 층에 떠서, 이 화면을 닫아도 남는다.
+        if (mounted) {
+          showAppToast(context,
+              saved != null ? '새 영상으로 저장했습니다(DCIM/nakkda)' : '저장 실패');
+        }
         nav.pop(false);
       }
     } catch (e) {
-      if (mounted) setState(() => _saving = false);
-      messenger.showSnackBar(SnackBar(
-          content: Text(replace
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showAppToast(
+          context,
+          replace
               ? '원본을 바꿀 수 없습니다. 새 영상으로 저장해 보세요.'
-              : '저장 실패: $e')));
+              : '저장 실패: $e');
     }
   }
 

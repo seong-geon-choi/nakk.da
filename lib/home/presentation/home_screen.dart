@@ -184,17 +184,13 @@ Future<int> _runPhotoImport(
   if (settings == null) return 0;
 
   // 스캔 중 안내
-  ScaffoldMessenger.of(context).showSnackBar(
-    const SnackBar(content: Text('사진 검색 중...'), duration: Duration(minutes: 1)),
-  );
+  showAppToast(context, '사진 검색 중...', progress: true);
   final photos = await scanGalleryPhotosByDate(date);
+  hideAppToast();
   if (!context.mounted) return 0;
-  ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
   if (photos.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('해당 날짜에 촬영된 사진이 없습니다')),
-    );
+    showAppToast(context, '해당 날짜에 촬영된 사진이 없습니다');
     return 0;
   }
 
@@ -303,13 +299,9 @@ Future<int> _runPhotoImport(
   if (!context.mounted) return entries.length;
   Navigator.of(context).pop(); // 진행률 다이얼로그 닫기
 
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(skipped > 0
+  showAppToast(context, skipped > 0
           ? '${entries.length}개 사진 추가, $skipped개 중복 건너뜀'
-          : '${entries.length}개 사진을 메모에 추가했습니다'),
-    ),
-  );
+          : '${entries.length}개 사진을 메모에 추가했습니다');
   return entries.length;
 }
 
@@ -1721,9 +1713,7 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
         ));
     if (mounted) {
       final preview = text.length > 30 ? '${text.substring(0, 30)}…' : text;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('저장됨: $preview'), duration: const Duration(seconds: 2)),
-      );
+      showAppToast(context, '저장됨: $preview', duration: const Duration(seconds: 2));
     }
   }
 
@@ -2457,30 +2447,14 @@ class _DayMemoScreenState extends ConsumerState<DayMemoScreen>
   }
 
   Future<void> _onLocationTap() async {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Row(
-          children: [
-            SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(
-                  strokeWidth: 2, color: Colors.white),
-            ),
-            SizedBox(width: 12),
-            Text('현장 정보 수집 중...'),
-          ],
-        ),
-        duration: Duration(minutes: 1),
-      ),
-    );
+    showAppToast(context, '현장 정보 수집 중...', progress: true);
 
     final loc = await ref
         .read(locationProvider.notifier)
         .buildEnrichedLocation(isMove: true);
 
+    hideAppToast();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
     final confirmed = await showModalBottomSheet<bool>(
       context: context,

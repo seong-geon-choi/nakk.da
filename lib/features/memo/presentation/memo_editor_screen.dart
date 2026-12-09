@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'memo_provider.dart';
 import '../../../core/services/saf_service.dart';
 import '../../../core/widgets/confirm_dialog.dart';
+import '../../../core/widgets/app_toast.dart';
 
 class MemoEditorScreen extends ConsumerStatefulWidget {
   final String filePath;
@@ -74,16 +75,12 @@ class _MemoEditorScreenState extends ConsumerState<MemoEditorScreen> {
           _saving = false;
           _modified = false;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('저장됐습니다'), duration: Duration(seconds: 1)),
-        );
+        showAppToast(context, '저장됐습니다', duration: const Duration(seconds: 1));
       }
     } catch (e) {
       if (mounted) {
         setState(() => _saving = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('저장 실패: $e')),
-        );
+        showAppToast(context, '저장 실패: $e');
       }
     }
   }

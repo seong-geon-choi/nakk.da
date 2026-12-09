@@ -5,6 +5,7 @@ import '../../settings/domain/models/app_settings.dart';
 import '../../settings/presentation/settings_provider.dart';
 import 'location_disclosure.dart';
 import 'permission_items.dart';
+import '../../../core/widgets/app_toast.dart';
 
 /// 설정의 "권한 점검" — 모든 권한 상태를 한눈에 보여주고, 항목을 누르면 그 권한을
 /// 다시 요청/설정할 수 있다(미결정이면 시스템 팝업, 영구 거부/이미 허용이면 앱 설정).
@@ -73,9 +74,7 @@ class _PermissionCenterScreenState extends ConsumerState<PermissionCenterScreen>
     if (!mounted) return;
     final someDenied = results.values.any((s) => !s.isGranted);
     if (someDenied) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('일부 권한은 "앱 설정 열기"에서 직접 켜야 합니다.'),
-      ));
+      showAppToast(context, '일부 권한은 "앱 설정 열기"에서 직접 켜야 합니다.');
     }
   }
 

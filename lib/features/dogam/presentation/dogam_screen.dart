@@ -10,6 +10,7 @@ import '../../settings/presentation/settings_provider.dart';
 import '../domain/fish_assets.dart';
 import '../domain/models/dogam_entry.dart';
 import 'dogam_provider.dart';
+import '../../../core/widgets/app_toast.dart';
 
 class DogamScreen extends ConsumerWidget {
   const DogamScreen({super.key});
@@ -100,12 +101,7 @@ class _DogamTile extends ConsumerWidget {
         if (entry.caught) {
           _showRecords(context, ref);
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('${entry.species} — 아직 기록이 없어요'),
-              duration: const Duration(seconds: 1),
-            ),
-          );
+          showAppToast(context, '${entry.species} — 아직 기록이 없어요', duration: const Duration(seconds: 1));
         }
       },
       child: Column(

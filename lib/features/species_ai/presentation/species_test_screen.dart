@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../data/species_recognizer.dart';
 import '../data/model_update_service.dart';
 import '../domain/species_prediction.dart';
+import '../../../core/widgets/app_toast.dart';
 
 /// 어종 인식 모델 검증용 최소 테스트 화면.
 /// 갤러리/촬영으로 사진 하나를 골라 상위 3개 후보를 표시한다.
@@ -52,9 +53,7 @@ class _SpeciesTestScreenState extends State<SpeciesTestScreen> {
     final stats = await ModelUpdateService().fetchTrainStats();
     if (!mounted) return;
     if (stats == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('학습 데이터 현황을 불러올 수 없습니다.')),
-      );
+      showAppToast(context, '학습 데이터 현황을 불러올 수 없습니다.');
       return;
     }
     final total = stats['total'];

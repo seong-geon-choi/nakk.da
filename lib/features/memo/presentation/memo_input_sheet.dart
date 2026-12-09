@@ -27,6 +27,7 @@ import '../../../core/widgets/video_player_widget.dart';
 import '../../../core/screens/gallery_picker_screen.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/utils/species_detector.dart';
+import '../../../core/widgets/app_toast.dart';
 
 /// AR 안전 경고를 이번 앱 실행(프로세스)에서 이미 확인했는지 여부.
 /// 세션당 1회만 표시하고, 앱을 새로 켜면(프로세스 재시작) 다시 표시된다.
@@ -1081,9 +1082,7 @@ class _MemoInputSheetState extends ConsumerState<MemoInputSheet> {
     final statuses = ref.read(permissionStatusProvider).valueOrNull;
     final micGranted = statuses?[Permission.microphone]?.isGranted ?? false;
     if (!micGranted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('마이크 권한이 필요합니다. 설정에서 허용해 주세요.')),
-      );
+      showAppToast(context, '마이크 권한이 필요합니다. 설정에서 허용해 주세요.');
       return;
     }
     await ref.read(voiceInputProvider.notifier).startListening();
@@ -1112,9 +1111,7 @@ class _MemoInputSheetState extends ConsumerState<MemoInputSheet> {
       final lat = latText.isEmpty ? null : double.tryParse(latText);
       final lng = lngText.isEmpty ? null : double.tryParse(lngText);
       if ((latText.isNotEmpty && lat == null) || (lngText.isNotEmpty && lng == null)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('GPS 좌표 형식이 올바르지 않습니다')),
-        );
+        showAppToast(context, 'GPS 좌표 형식이 올바르지 않습니다');
         setState(() => _saving = false);
         return;
       }
@@ -1178,9 +1175,7 @@ class _MemoInputSheetState extends ConsumerState<MemoInputSheet> {
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('저장 실패: $e')),
-        );
+        showAppToast(context, '저장 실패: $e');
       }
     } finally {
       if (mounted) setState(() => _saving = false);
