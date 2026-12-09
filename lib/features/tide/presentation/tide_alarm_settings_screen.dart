@@ -191,11 +191,19 @@ class _TideAlarmSettingsScreenState
                     ),
                     onTap: _changeStation,
                   ),
+                  ListTile(
+                    leading: const Icon(Icons.notifications_active_outlined),
+                    title: const Text('알림 시험'),
+                    subtitle: const Text('실제 알림처럼 지금 한 번 울립니다'),
+                    onTap: TideAlarmService.test,
+                  ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                     child: Text(
                       '괄호 안은 기준 관측소의 오늘 시각입니다. 출조할 때마다 다시 켜 주세요. '
-                      '절전 상태에서는 알림이 몇 분 늦을 수 있습니다.',
+                      '절전 상태에서는 알림이 몇 분 늦을 수 있습니다. '
+                      '알림은 휴대폰 소리 모드를 따라 알람음(진동 모드면 진동)이 '
+                      '끄기를 누르거나 1분이 지날 때까지 반복됩니다.',
                       style: TextStyle(
                           fontSize: 12,
                           color: cs.onSurface.withValues(alpha: 0.6)),

@@ -12,6 +12,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../memo/domain/models/memo_entry.dart';
+import '../domain/speed_meter.dart';
 import '../../memo/presentation/memo_provider.dart';
 import '../../location/domain/models/location_status.dart';
 import '../../location/presentation/location_provider.dart';
@@ -116,6 +117,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _noGpsTimer?.cancel();
     _currentLocTimer?.cancel();
     _trackRefreshTimer?.cancel();
+    _stopSpeedStream();
     _pulseCtrl.dispose();
     super.dispose();
   }
@@ -130,7 +132,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _loadTrackPoints();
     _loadPanelPositions();
     // 지도를 켜 둔 동안에도 경로가 늘어나도록 주기적으로 모아 둔 위치를 받아 갱신.
-    _trackRefreshTimer = Timer.periodic(_kTrackRefresh, (_) => _autoRefreshTrack());
+    _trackRefreshTimer = Timer.periodic(_kTrackRefresh, (_) {
+      _autoRefreshTrack();
+      _maybeAutoSpeedo();
+    });
+    _loadSpeedo();
     // 알림 +1·블루투스 리모컨으로 집계가 바뀌면(네이티브) 지도/차트 즉시 갱신.
     _catchSub = CatchEventsService.instance.onCountsChanged
         .listen((_) => _onCatchCountsChanged());
@@ -171,6 +177,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appResumed = state == AppLifecycleState.resumed;
+    // 속도계: 앱이 뒤로 가거나 화면이 꺼지면 위치 받기를 멈추고, 돌아오면 다시 받는다.
+    if (!_appResumed) {
+      _stopSpeedStream();
+    } else if (_speedoOn) {
+      _syncSpeedStream();
+    } else {
+      _maybeAutoSpeedo();
+    }
     if (state == AppLifecycleState.resumed) {
       _onCatchCountsChanged();
       // 돌아왔을 때도 모아 둔 위치를 받아 최신 경로 반영(보던 화면 위치는 유지).
@@ -186,6 +200,334 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (d.year == n.year && d.month == n.month && d.day == n.day) {
       _reloadCurrentDate(silent: true);
     }
+  }
+
+  // ── 속도계 ─────────────────────────────────────────────
+  // 따로 켜는 버튼 없이 두 가지 경우에만 1초마다 위치를 받아 속도를 보여 준다.
+  //  A. 자동: 경로 기록 중이고 시속 5km 이상으로 움직이면 표시, 30초 넘게 멈추면 숨김.
+  //  C. 따라가기: 현재 위치 버튼을 한 번 더 누르면 지도가 내 위치를 따라가며 속도 표시
+  //     (멈춰 있으면 5초 주기로 낮춤). 버튼을 다시 누르거나 지도를 손으로 움직이면 해제.
+  bool _speedAuto = false;
+  bool _followMode = false;
+  DateTime? _lastLocateTap; // 현재 위치로 이동한 시각(곧 한 번 더 누르면 따라가기)
+  bool get _speedoOn => _speedAuto || _followMode;
+  LatLng? _followPos; // 따라가기 중 내 위치(지도에 진행 방향 화살표로 표시)
+  double? _followHeading; // 진행 방향(도, 북=0). 움직이기 전엔 null → 점으로 표시
+  DateTime? _movedHeadingAt; // 이동으로 방향을 계산한 시각(5초 동안은 GPS 방향보다 우선)
+  bool _speedSlow = false;
+  DateTime? _stillSince;
+  double? _speedKmh;
+  final _speedMeter = SpeedMeter();
+  StreamSubscription<Position>? _speedSub;
+  Timer? _speedStaleTimer;
+
+  Future<void> _loadSpeedo() async {
+    final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    _speedoRight = p.getDouble(_kSpeedoRight);
+    _speedoBottom = p.getDouble(_kSpeedoBottom);
+    _followIcon = (p.getInt(_kFollowIcon) ?? 0) % _followIconCount;
+    _maybeAutoSpeedo();
+  }
+
+  /// 현재 위치 버튼: 한 번 = 현재 위치로 이동, 10초 안에 한 번 더 = 따라가기(+속도),
+  /// 따라가기 중 = 해제.
+  void _onLocateButton() {
+    if (_followMode) {
+      _setFollow(false);
+      return;
+    }
+    final last = _lastLocateTap;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(seconds: 10)) {
+      _setFollow(true);
+      return;
+    }
+    _lastLocateTap = DateTime.now();
+    _moveToCurrentLocation();
+  }
+
+  void _setFollow(bool on) {
+    _lastLocateTap = null;
+    setState(() {
+      _followMode = on;
+      if (!on) {
+        _followPos = null;
+        _followHeading = null;
+        _movedHeadingAt = null;
+      }
+    });
+    _showToastMessage(on ? '내 위치 따라가기' : '따라가기 해제');
+    _syncSpeedStream();
+  }
+
+  /// 표시 조건(A·C)에 맞게 위치 받기를 시작·중지한다.
+  void _syncSpeedStream() {
+    if (_speedoOn) {
+      if (_speedSub == null) _startSpeedStream();
+    } else {
+      _stopSpeedStream();
+      if (mounted) setState(() => _speedKmh = null);
+    }
+  }
+
+  /// 경로 기록 중이고 최근 위치가 시속 5km 이상이면 속도를 자동으로 보여 준다.
+  Future<void> _maybeAutoSpeedo() async {
+    if (_speedAuto || !_appResumed) return;
+    if (!await TrackingService().isTracking()) return;
+    final pos = await Geolocator.getLastKnownPosition();
+    if (pos == null || !mounted || _speedAuto) return;
+    final fresh =
+        DateTime.now().difference(pos.timestamp) < const Duration(seconds: 60);
+    if (fresh && pos.speedAccuracy > 0 && pos.speed * 3.6 >= 5) {
+      setState(() => _speedAuto = true);
+      _syncSpeedStream();
+    }
+  }
+
+  void _startSpeedStream({bool slow = false}) {
+    if (!_appResumed) return;
+    _speedSub?.cancel();
+    _speedSlow = slow;
+    _speedSub = Geolocator.getPositionStream(
+      locationSettings: AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 0,
+        intervalDuration: Duration(seconds: slow ? 5 : 1),
+      ),
+    ).listen(_onSpeedPos, onError: (_) {});
+    // 위치가 끊겨도 오래된 숫자가 남지 않게 주기적으로 다시 확인('--').
+    _speedStaleTimer ??= Timer.periodic(const Duration(seconds: 2), (_) {
+      final v = _speedMeter.valueAt(DateTime.now());
+      if (mounted && v != _speedKmh) setState(() => _speedKmh = v);
+      _adjustSpeedRate(v);
+    });
+  }
+
+  void _stopSpeedStream() {
+    _speedSub?.cancel();
+    _speedSub = null;
+    _speedStaleTimer?.cancel();
+    _speedStaleTimer = null;
+    _speedMeter.reset();
+    _stillSince = null;
+    _speedSlow = false;
+  }
+
+  void _onSpeedPos(Position p) {
+    final v = _speedMeter.add(
+      time: p.timestamp,
+      lat: p.latitude,
+      lng: p.longitude,
+      accuracyM: p.accuracy,
+      speedMps: p.speed,
+      speedAccuracyMps: p.speedAccuracy,
+    );
+    if (!mounted) return;
+    final here = LatLng(p.latitude, p.longitude);
+    setState(() {
+      _speedKmh = v;
+      if (_followMode) {
+        // 시속 3km 이상으로 움직일 때만 방향을 갱신(멈추면 마지막 방향 유지).
+        // 직전 위치에서 5m 이상 움직였으면 그 이동 방향. 아니면(느릴 때) GPS가 준 방향을
+        // 쓰되, 최근 5초 안에 이동으로 계산한 방향이 있으면 그대로 둔다.
+        final prev = _followPos;
+        final now = DateTime.now();
+        if (v != null && v >= 3) {
+          if (prev != null &&
+              Geolocator.distanceBetween(prev.latitude, prev.longitude,
+                      here.latitude, here.longitude) >=
+                  5) {
+            _followHeading = Geolocator.bearingBetween(prev.latitude,
+                prev.longitude, here.latitude, here.longitude);
+            _movedHeadingAt = now;
+          } else if (p.headingAccuracy > 0 &&
+              (_movedHeadingAt == null ||
+                  now.difference(_movedHeadingAt!) >
+                      const Duration(seconds: 5))) {
+            _followHeading = p.heading;
+          }
+        }
+        _followPos = here;
+      }
+    });
+    if (_followMode) {
+      _mapController.move(here, _mapController.camera.zoom);
+    }
+    _adjustSpeedRate(v);
+  }
+
+  /// 움직이면(시속 3km 이상) 1초. 30초 넘게 멈춰 있거나 위치가 끊기면
+  /// 자동 표시는 숨기고(위치 받기 중지), 따라가기는 5초 주기로 낮춘다.
+  void _adjustSpeedRate(double? v) {
+    if (_speedSub == null) return;
+    if (v != null && v >= 3) {
+      _stillSince = null;
+      if (_speedSlow) _startSpeedStream();
+      return;
+    }
+    final now = DateTime.now();
+    _stillSince ??= now;
+    if (now.difference(_stillSince!) < const Duration(seconds: 30)) return;
+    if (_followMode) {
+      if (!_speedSlow) _startSpeedStream(slow: true);
+    } else if (_speedAuto) {
+      setState(() => _speedAuto = false);
+      _syncSpeedStream();
+    }
+  }
+
+  // 따라가기 현위치 아이콘 모양(누를 때마다 다음 모양, 마지막 선택을 기억).
+  // 0 화살표 · 1 배 · 2 자동차 · 3 물고기 · 4 나침반 (배·자동차·물고기는 위에서 본 모양)
+  static const _kFollowIcon = 'map_follow_icon';
+  static const _followIconCount = 5;
+  int _followIcon = 0;
+
+  void _nextFollowIcon() {
+    setState(() => _followIcon = (_followIcon + 1) % _followIconCount);
+    SharedPreferences.getInstance()
+        .then((p) => p.setInt(_kFollowIcon, _followIcon));
+  }
+
+  Widget _buildFollowMarker() {
+    const blue = Color(0xFF1E88E5);
+    final h = _followHeading;
+    final rad = (h ?? 0) * math.pi / 180;
+    final circle = BoxDecoration(
+      color: blue,
+      shape: BoxShape.circle,
+      border: Border.all(color: Colors.white, width: 3),
+      boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black45)],
+    );
+    Widget body;
+    switch (_followIcon) {
+      case 0: // 화살표: 아이콘 자체가 진행 방향으로 돈다. 방향을 모르면 점.
+        if (h == null) {
+          body = Center(
+            child: Container(
+                width: 20, height: 20, decoration: circle),
+          );
+        } else {
+          body = Center(
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: circle,
+              child: Transform.rotate(
+                angle: rad,
+                child: const Icon(Icons.navigation,
+                    color: Colors.white, size: 24),
+              ),
+            ),
+          );
+        }
+      case 4: // 나침반: 바늘(아이콘 기본 방향 북동 45°)을 진행 방향으로.
+        body = Center(
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: circle,
+            child: Transform.rotate(
+              angle: rad - math.pi / 4,
+              child:
+                  const Icon(Icons.explore, color: Colors.white, size: 30),
+            ),
+          ),
+        );
+      case 1 || 2: // 배·자동차: 원 없이 위에서 본 모양 자체를 크게(앞머리가 진행 방향).
+        body = Center(
+          child: SizedBox(
+            width: 50,
+            height: 50,
+            child: Transform.rotate(
+              angle: rad,
+              child: CustomPaint(painter: _TopViewPainter(_followIcon)),
+            ),
+          ),
+        );
+      default: // 물고기: 파란 원 안에 위에서 본 모양(머리가 진행 방향).
+        body = Center(
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: circle,
+            padding: const EdgeInsets.all(5),
+            child: Transform.rotate(
+              angle: rad,
+              child: CustomPaint(painter: _TopViewPainter(_followIcon)),
+            ),
+          ),
+        );
+    }
+    // 누르면 다음 모양으로.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _nextFollowIcon,
+      child: body,
+    );
+  }
+
+  // 속도 표시 위치(오른쪽·아래 여백). null이면 기본(오른쪽 아래).
+  static const _kSpeedoRight = 'map_speedo_right';
+  static const _kSpeedoBottom = 'map_speedo_bottom';
+  double? _speedoRight;
+  double? _speedoBottom;
+
+  /// 속도 표시(반투명 배경, 숫자 가운데 정렬). 누르면 단위 전환, 끌면 옮기고 위치를 기억한다.
+  Widget _buildSpeedoPanel(BuildContext context) {
+    final v = _speedKmh;
+    final text = v == null
+        ? '--'
+        : (_speedKnots ? v / 1.852 : v).toStringAsFixed(0);
+    final size = _stackSize(context);
+    return Positioned(
+      right: _speedoRight ?? 12,
+      bottom: _speedoBottom ?? 12,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        // 누르면 단위 전환(km/h ↔ kt, 평균 속도 표시와 같은 설정).
+        onTap: () => setState(() => _speedKnots = !_speedKnots),
+        // 끌어서 옮기기(손을 떼면 위치 저장).
+        onPanUpdate: (d) {
+          final cur = Offset(_speedoRight ?? 12, _speedoBottom ?? 12);
+          setState(() {
+            _speedoRight =
+                (cur.dx - d.delta.dx).clamp(0.0, size.width - 80);
+            _speedoBottom =
+                (cur.dy - d.delta.dy).clamp(0.0, size.height - 80);
+          });
+        },
+        onPanEnd: (_) async {
+          final p = await SharedPreferences.getInstance();
+          await p.setDouble(_kSpeedoRight, _speedoRight ?? 12);
+          await p.setDouble(_kSpeedoBottom, _speedoBottom ?? 12);
+        },
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.45),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(text,
+                  style: const TextStyle(
+                      fontSize: 46,
+                      fontWeight: FontWeight.bold,
+                      height: 1.1,
+                      color: Colors.white)),
+              Text(_speedKnots ? 'kt' : 'km/h',
+                  style: const TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w600,
+                      height: 1.0,
+                      color: Colors.white)),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   // ── 패널/툴바 위치 저장·복원 ─────────────────────────────
@@ -2120,6 +2462,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
               },
               onLongPress: (_, latlng) => _onMapLongPress(latlng),
               onPositionChanged: (camera, hasGesture) {
+                // 손으로 지도를 움직이면 따라가기 해제(속도 자동 표시는 그대로).
+                if (hasGesture && _followMode) _setFollow(false);
                 if ((camera.zoom - _zoom).abs() >= 0.5) {
                   setState(() => _zoom = camera.zoom);
                 }
@@ -2499,6 +2843,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   ],
                 ),
               // 현재위치 역펄스: 바깥 원이 중심으로 붕괴 후 점이 번쩍(3초).
+              // 따라가기 중 내 위치: 진행 방향 화살표(방향을 모르면 점).
+              if (_followMode && _followPos != null)
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: _followPos!,
+                      width: 76,
+                      height: 76,
+                      child: _buildFollowMarker(),
+                    ),
+                  ],
+                ),
               if (_currentLocMarker != null)
                 MarkerLayer(
                   markers: [
@@ -2824,22 +3180,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 ),
               ),
             ),
-          // 현재 위치로 이동(좌상단). 시간대 필터 바가 열려 있으면 그 자리를 쓰므로 숨긴다.
-          if (!(_showTimeFilter && dataRange != null))
-            Positioned(
-              top: 8,
-              left: 8,
-              child: Material(
-                elevation: 3,
-                shape: const CircleBorder(),
-                color: Theme.of(context).colorScheme.surface,
-                child: IconButton(
-                  icon: const Icon(Icons.my_location),
-                  tooltip: '현재 위치로',
-                  onPressed: _moveToCurrentLocation,
-                ),
-              ),
-            ),
+          // 현재 속도(기본 오른쪽 아래, 끌어서 이동).
+          if (_speedoOn) _buildSpeedoPanel(context),
           // 우측 세로 툴바. 가로는 화면 우측 가장자리에 고정(세이프에어리어 반영).
           // 핸들을 끌면 세로 위치만 이동하고 저장·재사용. 미측정 첫 프레임은 화면 크기로 근사.
           Positioned(
@@ -2906,7 +3248,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       ),
                       _divider(),
                     ],
-                    // (현재 위치는 지도 좌상단, 지도 종류는 상단 바로 옮김)
+                    // 현재 위치: 한 번 = 이동, 한 번 더 = 따라가기(+속도), 따라가기 중 = 해제
+                    _toolBtn(
+                      _followMode ? Icons.navigation : Icons.my_location,
+                      _followMode ? Theme.of(context).colorScheme.primary : null,
+                      _onLocateButton,
+                    ),
+                    _divider(),
+                    // (지도 종류는 상단 바로 옮김)
                     // ── 마커 표시(종류별 켜기) ─────────────────
                     _toolBtn(
                       onLongPress: _openFavCategorySheet,
@@ -3255,6 +3604,113 @@ class _DirectionArrowPainter extends CustomPainter {
 
 /// 현재위치 역펄스: 바깥 원 하나가 중심으로 붕괴하다 마지막에 중심 점이 번쩍.
 /// [t]는 0~1(AnimationController.value). 웹 시안(implode)과 동일한 키프레임.
+/// 따라가기 현위치의 위에서 본 모양(앞머리가 위). 1 배 · 2 자동차 · 3 물고기.
+/// 24×24 좌표로 그려 크기에 맞게 늘린다.
+class _TopViewPainter extends CustomPainter {
+  const _TopViewPainter(this.kind);
+  final int kind;
+
+  static ui.Path _poly(List<Offset> pts) =>
+      ui.Path()..addPolygon(pts, true);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24, size.height / 24);
+    const blueC = Color(0xFF1E88E5);
+    final white = Paint()..color = Colors.white;
+    final blue = Paint()..color = blueC;
+    final outline = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1
+      ..strokeJoin = StrokeJoin.round;
+    final glass = Paint()..color = const Color(0xFF90CAF9);
+    switch (kind) {
+      case 1: // 배: 뾰족한 뱃머리 + 갑판 + 흰 선실(앞창) + 선외기
+        final hull = _poly(const [
+          Offset(12, 0.5), Offset(16, 4), Offset(18.3, 9), Offset(18.6, 15),
+          Offset(17.8, 22.5), Offset(6.2, 22.5), Offset(5.4, 15),
+          Offset(5.7, 9), Offset(8, 4),
+        ]);
+        canvas.drawShadow(hull, Colors.black, 1.5, false);
+        canvas.drawPath(hull, blue);
+        canvas.drawPath(hull, outline);
+        canvas.drawPath(
+            _poly(const [
+              Offset(12, 3), Offset(15, 6), Offset(16.6, 10), Offset(16.8, 15),
+              Offset(16.2, 21), Offset(7.8, 21), Offset(7.2, 15),
+              Offset(7.4, 10), Offset(9, 6),
+            ]),
+            Paint()..color = const Color(0xFFBBDEFB));
+        canvas.drawRRect(
+            RRect.fromLTRBR(8.6, 10, 15.4, 16.5, const Radius.circular(1)),
+            white);
+        canvas.drawRect(const Rect.fromLTRB(9.4, 10.8, 14.6, 12.2),
+            Paint()..color = const Color(0xFF0D47A1));
+        canvas.drawRRect(
+            RRect.fromLTRBR(10.5, 22.3, 13.5, 24, const Radius.circular(0.5)),
+            Paint()..color = const Color(0xFF3C3C3C));
+      case 2: // 자동차: 바퀴 + 차체 + 앞유리·지붕·뒷유리 + 사이드미러 + 전조등
+        final tire = Paint()..color = const Color(0xFF282828);
+        for (final o in const [
+          Offset(4.2, 5), Offset(17.6, 5), Offset(4.2, 16.5), Offset(17.6, 16.5)
+        ]) {
+          canvas.drawRRect(
+              RRect.fromLTRBR(o.dx, o.dy, o.dx + 2.2, o.dy + 4,
+                  const Radius.circular(0.8)),
+              tire);
+        }
+        final body = RRect.fromLTRBR(5.5, 1, 18.5, 23, const Radius.circular(4));
+        canvas.drawShadow(ui.Path()..addRRect(body), Colors.black, 1.5, false);
+        canvas.drawRRect(body, blue);
+        canvas.drawRRect(body, outline);
+        canvas.drawPath(
+            _poly(const [
+              Offset(7, 8), Offset(17, 8), Offset(15.8, 11), Offset(8.2, 11)
+            ]),
+            glass);
+        canvas.drawPath(
+            _poly(const [
+              Offset(8.2, 17.4), Offset(15.8, 17.4), Offset(16.6, 19.6),
+              Offset(7.4, 19.6)
+            ]),
+            glass);
+        canvas.drawPath(
+            _poly(const [Offset(5.6, 9), Offset(3.8, 9.6), Offset(5.6, 10.6)]),
+            white);
+        canvas.drawPath(
+            _poly(const [
+              Offset(18.4, 9), Offset(20.2, 9.6), Offset(18.4, 10.6)
+            ]),
+            white);
+        final lamp = Paint()..color = const Color(0xFFFFEB3B);
+        canvas.drawRect(const Rect.fromLTRB(7, 2, 9, 3), lamp);
+        canvas.drawRect(const Rect.fromLTRB(15, 2, 17, 3), lamp);
+      default: // 물고기: 머리(위) + 꼬리지느러미(아래) + 눈
+        canvas.drawPath(
+            ui.Path()
+              ..moveTo(12, 1)
+              ..cubicTo(17.5, 5, 17, 13, 12, 18.5)
+              ..cubicTo(7, 13, 6.5, 5, 12, 1)
+              ..close(),
+            white);
+        canvas.drawPath(
+            ui.Path()
+              ..moveTo(12, 16.5)
+              ..lineTo(17.5, 23)
+              ..lineTo(12, 21)
+              ..lineTo(6.5, 23)
+              ..close(),
+            white);
+        canvas.drawCircle(const Offset(10, 6), 1.2, blue);
+        canvas.drawCircle(const Offset(14, 6), 1.2, blue);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TopViewPainter old) => old.kind != kind;
+}
+
 class _PulsePainter extends CustomPainter {
   final double t;
   final Color color;

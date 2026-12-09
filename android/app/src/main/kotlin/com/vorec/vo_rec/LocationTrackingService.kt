@@ -418,9 +418,16 @@ class LocationTrackingService : Service() {
         } catch (_: SecurityException) {}
     }
 
+    // 날짜가 바뀌어도 기록은 계속한다(사용자가 직접 끌 때만 종료). 지난 날의 조과 요약만 넣고
+    // 기준 날짜를 오늘로 넘긴다 — 경로 점은 시각별로 그날 파일에 나뉘어 저장된다.
     private val dateChangedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            flushThenStop()
+            val prev = trackDate
+            val now = CatchSummary.today()
+            if (prev == now) return
+            trackDate = now
+            val ctx = applicationContext
+            Thread { try { CatchSummary.write(ctx, prev) } catch (_: Exception) {} }.start()
         }
     }
 
@@ -447,7 +454,7 @@ class LocationTrackingService : Service() {
         }
     }
 
-    // 기록을 시작한 날짜 — 자정 자동 종료 시 '어제' 메모에 조과 요약을 넣기 위해 보관.
+    // 기록 기준 날짜 — 종료(또는 날짜가 바뀔 때) 그날 메모에 조과 요약을 넣기 위해 보관.
     private var trackDate = CatchSummary.today()
 
     override fun onCreate() {

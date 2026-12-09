@@ -1064,7 +1064,7 @@ class _TrackingFabState extends ConsumerState<_TrackingFab>
 
   void _startFlushTimer() {
     _flushTimer?.cancel();
-    // 30초마다 포인트 플러시 + 네이티브 트래킹 상태 재확인(자정 자동 종료 반영)
+    // 30초마다 포인트 플러시 + 네이티브 트래킹 상태 재확인(네이티브 종료 반영)
     _flushTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshStatus());
   }
 

@@ -9,7 +9,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import androidx.core.app.NotificationCompat
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
@@ -31,7 +32,11 @@ object TideAlarm {
     private const val KEY_LAST_FIRED = "last_fired_at" // 이미 띄운 알림의 가장 늦은 예정 시각
     /** 창 알람(10분)이라 예정 시각이 지나도 아직 안 울렸을 수 있어, 이만큼 지난 것까지 기다린다. */
     private const val PENDING_MS = 10 * 60 * 1000L
-    private const val CHANNEL_ID = "nakkda_tide_alarm_channel"
+    // 채널 소리 설정은 만든 뒤 바꿀 수 없어 새 채널로 교체(알람음으로 반복). 옛 채널은 지운다.
+    private const val CHANNEL_ID = "nakkda_tide_alarm_v2"
+    private const val CHANNEL_OLD = "nakkda_tide_alarm_channel"
+    const val ACTION_DISMISS = "com.sgchoisg.nakkda.TIDE_ALARM_DISMISS"
+    const val EXTRA_NOTIF_ID = "notif_id"
     private const val REQUEST_CODE = 7301
     private const val NOTIFICATION_BASE_ID = 7400
     const val ACTION_FIRE = "com.sgchoisg.nakkda.TIDE_ALARM_FIRE"
@@ -51,6 +56,14 @@ object TideAlarm {
                         .filter { it.optLong("at") > lastFired }
                     prefs(ctx).edit().putString(KEY_ITEMS, JSONArray(keep).toString()).apply()
                     scheduleNext(ctx)
+                    result.success(null)
+                }
+                // 설정 화면 '알림 시험': 지금 바로 실제와 같은 알람을 한 번 울린다.
+                "test" -> {
+                    notify(ctx, JSONObject()
+                        .put("at", System.currentTimeMillis())
+                        .put("title", "물때 알림 시험")
+                        .put("text", "만조·간조·일출·일몰 알림은 이렇게 울립니다"))
                     result.success(null)
                 }
                 "cancel" -> {
@@ -108,37 +121,55 @@ object TideAlarm {
         scheduleNext(ctx)
     }
 
+    /** 출퇴근 도착 알람과 같은 알람형 알림([AlarmAlert]): 전체화면 + 끄기, 1분 뒤 자동 종료. */
     private fun notify(ctx: Context, item: JSONObject) {
-        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // 중요도 높음: 화면 위 팝업 + 기본 알림음. 진동도 켜 둔다(시끄러운 현장 대비).
-            // 채널 설정은 처음 만들 때만 적용되고, 이후엔 휴대폰 설정 › 알림에서 사용자가 바꾼다.
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "물때 알림", NotificationManager.IMPORTANCE_HIGH).apply {
-                    enableVibration(true)
-                }
-            )
-        }
-        val open = PendingIntent.getActivity(
-            ctx, REQUEST_CODE,
-            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ensureChannel(ctx)
+        // 같은 시각 알림이 서로 덮어쓰지 않도록 시각으로 ID를 나눈다(분 단위).
+        val id = NOTIFICATION_BASE_ID + ((item.optLong("at") / 60000L) % 500).toInt()
+        val stop = PendingIntent.getBroadcast(
+            ctx, id,
+            Intent(ctx, TideAlarmReceiver::class.java).setAction(ACTION_DISMISS).putExtra(EXTRA_NOTIF_ID, id),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val n = NotificationCompat.Builder(ctx, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
-            .setContentTitle(item.optString("title"))
-            .setContentText(item.optString("text"))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .build()
-        try {
-            // 같은 시각 알림이 서로 덮어쓰지 않도록 시각으로 ID를 나눈다(분 단위).
-            val id = NOTIFICATION_BASE_ID + ((item.optLong("at") / 60000L) % 500).toInt()
-            nm.notify(id, n)
-        } catch (_: SecurityException) {
-            // 알림 권한이 없으면 표시하지 않는다.
-        }
+        val title = item.optString("title")
+        val text = item.optString("text")
+        AlarmAlert.post(
+            ctx, CHANNEL_ID, id,
+            title = title,
+            text = text,
+            screenTitle = "🌊 $title",
+            screenMessage = text,
+            stopIntent = stop,
+            insistent = true, // 리시버에서 바로 울리므로 시스템이 채널 소리·진동을 끌 때까지 반복
+        )
+    }
+
+    /**
+     * 알람음을 쓰되 알림 음량 경로(USAGE_NOTIFICATION)로 울리는 채널 — 휴대폰 소리 모드를 따른다:
+     * 소리 모드면 알람음+진동, 진동 모드면 진동만, 무음이면 조용히(끌 때까지·최대 1분 반복).
+     */
+    private fun ensureChannel(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        try { nm.deleteNotificationChannel(CHANNEL_OLD) } catch (_: Exception) {}
+        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+        val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "물때 알림", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(sound, AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build())
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 600, 400)
+            }
+        )
+    }
+
+    /** '끄기'·밀어 닫기·전체화면의 끄기 → 알림을 지워 반복 소리를 멈춘다. */
+    fun dismiss(ctx: Context, notifId: Int) {
+        (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(notifId)
     }
 
     private fun load(ctx: Context): List<JSONObject> {
@@ -168,6 +199,8 @@ class TideAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             TideAlarm.ACTION_FIRE -> TideAlarm.fire(context)
+            TideAlarm.ACTION_DISMISS ->
+                TideAlarm.dismiss(context, intent.getIntExtra(TideAlarm.EXTRA_NOTIF_ID, 0))
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED ->
                 TideAlarm.scheduleNext(context)
         }

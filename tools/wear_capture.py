@@ -2,7 +2,7 @@
 """워치 화면 자동 캡처 — 제출 전 글꼴 잘림·원형 화면 점검용(dev-docs/wear-release-checklist.md 3절).
 
 워치 에뮬레이터에서 글꼴 1.0과 1.3(최대)으로 주요 화면을 PNG로 저장하고,
-원형 테두리를 그린 비교 시트(sheet.png: 화면별 1.0 | 1.3)를 만든다.
+원형으로 자른 캡처와 비교 시트(sheet.png: 화면별 1.0 | 1.3)를 만든다.
 폰 없이 화면을 채우려고 디버그 빌드의 예시 데이터(WearMainActivity.loadDemo)를 쓴다.
 
 사용 예:
@@ -127,6 +127,20 @@ def run_scene(serial, extras, actions, out_png):
     png = adb(serial, "exec-out", "screencap", "-p", capture=True)
     with open(out_png, "wb") as f:
         f.write(png)
+    round_png(out_png)
+
+
+def round_png(path):
+    """실제 워치처럼 원형으로 잘라 저장한다(원 밖은 투명)."""
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return
+    img = Image.open(path).convert("RGBA")
+    mask = Image.new("L", img.size, 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, img.width - 1, img.height - 1), fill=255)
+    img.putalpha(mask)
+    img.save(path)
 
 
 def make_sheet(out_dir, scales, names):
@@ -149,11 +163,9 @@ def make_sheet(out_dir, scales, names):
             p = os.path.join(out_dir, f"{s}_{name}.png")
             if not os.path.exists(p):
                 continue
-            img = Image.open(p).convert("RGB").resize((cell, cell))
+            img = Image.open(p).convert("RGBA").resize((cell, cell))
             x = 150 + pad + ci * (cell + pad)
-            sheet.paste(img, (x, y))
-            # 원형 워치 화면 경계(이 선 밖은 실제 기기에서 잘린다)
-            d.ellipse((x, y, x + cell - 1, y + cell - 1), outline=(255, 64, 64), width=2)
+            sheet.paste(img, (x, y), img)  # 원형 캡처(원 밖 투명)
     sheet.save(os.path.join(out_dir, "sheet.png"))
 
 

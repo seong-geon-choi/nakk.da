@@ -94,6 +94,7 @@ class TrackPointFilter(private val out: Output) {
         private const val JUMP_SPEED_RATIO = 5f
         private const val SPIKE_MIN_LEG_M = 30f
         private const val SPIKE_ANGLE_DEG = 30f
+        private const val COARSE_JUDGE_FACTOR = 3f // 거친 새 위치가 판정할 수 있는 튐 = 그 오차의 3배 초과
 
         /** 두 오차(m)를 감안한 흔들림 거리 — 정확한 위치끼리. 정지 반경에도 쓴다. */
         fun noise(accA: Float, accB: Float): Float =
@@ -258,7 +259,8 @@ class TrackPointFilter(private val out: Output) {
             return
         }
         // ③ 정확한 c면 마지막 보류 점 하나를 대체·점프·꺾임으로 판정, 그 앞은 확정.
-        if (!c.coarse && judgeLast(c)) {
+        //    거친 c라도 튄 거리가 c의 오차보다 훨씬 크면(km 단위로 튐) 판정에 쓴다.
+        if ((!c.coarse || outweighs(c)) && judgeLast(c)) {
             val p = committed
             lastSaved = p
             if (p != null) {
@@ -324,6 +326,18 @@ class TrackPointFilter(private val out: Output) {
     private fun commitPoint(f: Fix) {
         out.commit(f)
         committed = f
+    }
+
+    /**
+     * 거친 c가 마지막 보류 점 h를 판정해도 되는가: h가 앞 점 p와 c 모두에서 c 오차의 [COARSE_JUDGE_FACTOR]배
+     * 넘게 떨어져 있으면, c의 부정확함으로는 설명되지 않는 튐이다. 지하철 안에서 와이파이 위치가 몇 km 뒤
+     * 역을 '정확한 위치(오차 20m)'로 가리킨 경우(12-07 출근길: 오차 300m 위치 사이에 2.7km 뒤로 튐).
+     * 역 근처 수백 m 어긋남은 이 조건에 걸리지 않아 '거친 위치는 정확한 점을 버리지 않는다' 원칙이 유지된다.
+     */
+    private fun outweighs(c: Fix): Boolean {
+        val h = pending.lastOrNull() ?: return false
+        val p = (if (pending.size > 1) pending[pending.size - 2] else committed) ?: return false
+        return minOf(distance(p, h), distance(h, c)) > COARSE_JUDGE_FACTOR * c.acc
     }
 
     /** 되돌아옴: 보류 점들로 갔다가 c가 p 근처로 돌아왔다(2분 안). */

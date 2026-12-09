@@ -58,7 +58,6 @@ class CommuteAlarmService : Service() {
         private const val INTERVAL_NEAR_MS = 8000L
         private const val INTERVAL_FAR_MS = 40000L
         private const val HYSTERESIS = 1.3f
-        private const val ALARM_DURATION_MS = 60000L // 1분
         private const val TICK_MS = 60000L // 시간대 재평가 주기
 
         fun start(context: Context) {
@@ -239,7 +238,7 @@ class CommuteAlarmService : Service() {
         if (mode == "bell" || mode == "vibrateBell") startAlarmSound()
         if (mode == "vibrateOnly" || mode == "vibrateBell") startVibration()
         postAlarmNotification()
-        handler.postDelayed({ stopAlarm() }, ALARM_DURATION_MS)
+        handler.postDelayed({ stopAlarm() }, AlarmAlert.DURATION_MS)
     }
 
     private fun stopAlarm() {
@@ -296,30 +295,20 @@ class CommuteAlarmService : Service() {
     }
 
     private fun postAlarmNotification() {
-        val fullScreen = Intent(this, AlarmActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val fullScreenPi = PendingIntent.getActivity(this, 0, fullScreen, piFlags)
         val stopPi = PendingIntent.getService(
             this, 1,
             Intent(this, CommuteAlarmService::class.java).apply { action = ACTION_STOP_ALARM },
-            piFlags
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notif = NotificationCompat.Builder(this, CHANNEL_ALARM)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("목적지 접근")
-            .setContentText("설정한 지점 반경에 들어왔습니다")
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setOngoing(false)
-            .setAutoCancel(false)
-            .setFullScreenIntent(fullScreenPi, true)
-            .setContentIntent(fullScreenPi)
-            .setDeleteIntent(stopPi) // 스와이프로 닫아도 알람 중단
-            .addAction(0, "끄기", stopPi)
-            .build()
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-            .notify(NOTIF_ALARM, notif)
+        AlarmAlert.post(
+            this, CHANNEL_ALARM, NOTIF_ALARM,
+            title = "목적지 접근",
+            text = "설정한 지점 반경에 들어왔습니다",
+            screenTitle = "🚇 목적지 접근",
+            screenMessage = "설정한 지점 반경에 들어왔습니다.\n내릴 준비를 하세요!",
+            stopIntent = stopPi,
+            insistent = false, // 소리·진동은 이 서비스가 직접 재생(소리 설정 반영)
+        )
     }
 
     // ── 포그라운드 알림/채널 ───────────────────────────────

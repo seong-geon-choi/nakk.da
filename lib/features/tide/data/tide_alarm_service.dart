@@ -118,6 +118,13 @@ class TideAlarmService {
   static const _days = 3; // 24시간 + 최대 1시간 전 알림을 덮는 날 수
 
   /// 알림이 켜져 있으면 끝나는 시각, 아니면 null. 기간이 지났으면 설정을 끈다.
+  /// 알림 시험: 실제 물때 알림과 같은 방식(알람 음량·전체화면·끄기)으로 지금 한 번 울린다.
+  static Future<void> test() async {
+    try {
+      await _channel.invokeMethod('test');
+    } catch (_) {}
+  }
+
   static Future<DateTime?> activeUntil() async {
     final settings = await TideAlarmSettings.load();
     if (!settings.enabled) return null;
