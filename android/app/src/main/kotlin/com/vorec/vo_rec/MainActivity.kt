@@ -278,25 +278,8 @@ class MainActivity : FlutterActivity() {
                             val filePath = if (dataCol >= 0) cursor.getString(dataCol) else null
                             val contentUri = android.content.ContentUris.withAppendedId(
                                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-                            var gpsLat: Double? = null; var gpsLng: Double? = null
-                            try {
-                                val exifUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-                                    MediaStore.setRequireOriginal(contentUri) else contentUri
-                                contentResolver.openInputStream(exifUri)?.use { stream ->
-                                    val exif = android.media.ExifInterface(stream)
-                                    val latStr = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE)
-                                    val lngStr = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE)
-                                    val latRef = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE_REF)
-                                    val lngRef = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE_REF)
-                                    if (latStr != null && lngStr != null) {
-                                        var lat = parseDms(latStr); var lng = parseDms(lngStr)
-                                        if (latRef?.uppercase() == "S") lat = -lat
-                                        if (lngRef?.uppercase() == "W") lng = -lng
-                                        if (lat != 0.0 || lng != 0.0) { gpsLat = lat; gpsLng = lng }
-                                    }
-                                }
-                            } catch (_: Exception) {}
-                            items.add(mapOf("contentUri" to contentUri.toString(), "path" to filePath, "dateTaken" to dateTaken, "lat" to gpsLat, "lng" to gpsLng))
+                            val gps = readUriLatLng(contentUri)
+                            items.add(mapOf("contentUri" to contentUri.toString(), "path" to filePath, "dateTaken" to dateTaken, "lat" to gps?.first, "lng" to gps?.second))
                         }
                     }
                     android.util.Log.d("ScanPhotos", "result=${items.size}")
@@ -509,29 +492,9 @@ class MainActivity : FlutterActivity() {
                         android.util.Log.d("ExifGps", "readExifGps path=$path")
                         android.util.Log.d("ExifGps", "file exists=${java.io.File(path).exists()}, size=${java.io.File(path).length()}")
                         try {
-                            val exif = android.media.ExifInterface(path)
-                            val latStr = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE)
-                            val latRef = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE_REF)
-                            val lngStr = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE)
-                            val lngRef = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE_REF)
-                            android.util.Log.d("ExifGps", "latStr=$latStr latRef=$latRef lngStr=$lngStr lngRef=$lngRef")
-                            if (latStr == null || lngStr == null) {
-                                android.util.Log.d("ExifGps", "no GPS attributes, returning null")
-                                result.success(null)
-                                return@setMethodCallHandler
-                            }
-                            var lat = parseDms(latStr)
-                            var lng = parseDms(lngStr)
-                            if (latRef?.uppercase() == "S") lat = -lat
-                            if (lngRef?.uppercase() == "W") lng = -lng
-                            android.util.Log.d("ExifGps", "parsed lat=$lat lng=$lng")
-                            if (lat == 0.0 && lng == 0.0) {
-                                android.util.Log.d("ExifGps", "lat/lng both 0.0, returning null")
-                                result.success(null)
-                            } else {
-                                android.util.Log.d("ExifGps", "success lat=$lat lng=$lng")
-                                result.success(mapOf("lat" to lat, "lng" to lng))
-                            }
+                            val gps = readExifLatLng(android.media.ExifInterface(path))
+                            android.util.Log.d("ExifGps", "result=$gps")
+                            result.success(gps?.let { mapOf("lat" to it.first, "lng" to it.second) })
                         } catch (e: Exception) {
                             android.util.Log.e("ExifGps", "exception: ${e.message}", e)
                             result.success(null)
@@ -1361,26 +1324,8 @@ class MainActivity : FlutterActivity() {
                     pending?.success(mapOf("path" to filePath, "isVideo" to true, "lat" to null, "lng" to null))
                 } else {
                     // 이미지: GPS 읽기 시도
-                    var gpsLat: Double? = null
-                    var gpsLng: Double? = null
-                    try {
-                        val exifUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-                            MediaStore.setRequireOriginal(uri) else uri
-                        contentResolver.openInputStream(exifUri)?.use { stream ->
-                            val exif = android.media.ExifInterface(stream)
-                            val latStr = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE)
-                            val lngStr = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE)
-                            val latRef = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE_REF)
-                            val lngRef = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE_REF)
-                            if (latStr != null && lngStr != null) {
-                                var lat = parseDms(latStr); var lng = parseDms(lngStr)
-                                if (latRef?.uppercase() == "S") lat = -lat
-                                if (lngRef?.uppercase() == "W") lng = -lng
-                                if (lat != 0.0 || lng != 0.0) { gpsLat = lat; gpsLng = lng }
-                            }
-                        }
-                    } catch (_: Exception) {}
-                    pending?.success(mapOf("path" to filePath, "isVideo" to false, "lat" to gpsLat, "lng" to gpsLng))
+                    val gps = readUriLatLng(uri)
+                    pending?.success(mapOf("path" to filePath, "isVideo" to false, "lat" to gps?.first, "lng" to gps?.second))
                 }
             } else {
                 pending?.success(null)
@@ -1408,33 +1353,8 @@ class MainActivity : FlutterActivity() {
                 if (filePath == null) filePath = copyUriToCache(uri)
 
                 // ACCESS_MEDIA_LOCATION 권한으로 원본 URI에서 GPS 읽기
-                var gpsLat: Double? = null
-                var gpsLng: Double? = null
-                try {
-                    val exifUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-                        MediaStore.setRequireOriginal(uri) else uri
-                    contentResolver.openInputStream(exifUri)?.use { stream ->
-                        val exif = android.media.ExifInterface(stream)
-                        val latStr = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE)
-                        val lngStr = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE)
-                        val latRef = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE_REF)
-                        val lngRef = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE_REF)
-                        android.util.Log.d("ExifGps", "gallery original URI: latStr=$latStr lngStr=$lngStr latRef=$latRef")
-                        if (latStr != null && lngStr != null) {
-                            var lat = parseDms(latStr); var lng = parseDms(lngStr)
-                            if (latRef?.uppercase() == "S") lat = -lat
-                            if (lngRef?.uppercase() == "W") lng = -lng
-                            if (lat != 0.0 || lng != 0.0) { gpsLat = lat; gpsLng = lng }
-                            android.util.Log.d("ExifGps", "gallery GPS: lat=$lat lng=$lng")
-                        }
-                    }
-                } catch (e: UnsupportedOperationException) {
-                    android.util.Log.d("ExifGps", "ACCESS_MEDIA_LOCATION not granted")
-                } catch (e: Exception) {
-                    android.util.Log.w("ExifGps", "gallery GPS read failed: ${e.message}")
-                }
-
-                pending?.success(mapOf("path" to filePath, "lat" to gpsLat, "lng" to gpsLng))
+                val gps = readUriLatLng(uri)
+                pending?.success(mapOf("path" to filePath, "lat" to gps?.first, "lng" to gps?.second))
             } else {
                 pending?.success(null)  // 취소
             }
@@ -1470,6 +1390,33 @@ class MainActivity : FlutterActivity() {
         val parts = dms.split(",")
         if (parts.size < 3) return 0.0
         return parseRatio(parts[0]) + parseRatio(parts[1]) / 60.0 + parseRatio(parts[2]) / 3600.0
+    }
+
+    /** EXIF의 위도·경도(남·서는 음수). 위치가 없거나 0,0이면 null. */
+    private fun readExifLatLng(exif: android.media.ExifInterface): Pair<Double, Double>? {
+        val latStr = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE) ?: return null
+        val lngStr = exif.getAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE) ?: return null
+        var lat = parseDms(latStr)
+        var lng = parseDms(lngStr)
+        if (exif.getAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE_REF)?.uppercase() == "S") lat = -lat
+        if (exif.getAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE_REF)?.uppercase() == "W") lng = -lng
+        return if (lat == 0.0 && lng == 0.0) null else lat to lng
+    }
+
+    /**
+     * content URI 사진의 EXIF 위치. 안드로이드 10+는 원본(setRequireOriginal)으로 열어야
+     * 위치가 지워지지 않는다(ACCESS_MEDIA_LOCATION 필요). 실패하면 null.
+     */
+    private fun readUriLatLng(uri: Uri): Pair<Double, Double>? = try {
+        val exifUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            MediaStore.setRequireOriginal(uri) else uri
+        contentResolver.openInputStream(exifUri)?.use { readExifLatLng(android.media.ExifInterface(it)) }
+    } catch (e: UnsupportedOperationException) {
+        android.util.Log.d("ExifGps", "ACCESS_MEDIA_LOCATION not granted")
+        null
+    } catch (e: Exception) {
+        android.util.Log.w("ExifGps", "GPS read failed: ${e.message}")
+        null
     }
 
     // ── SAF 헬퍼 ─────────────────────────────────────────────
