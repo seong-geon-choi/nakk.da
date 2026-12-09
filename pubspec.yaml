@@ -70,6 +70,9 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  # 테스트에서 기기 저장소 경로(path_provider) 가짜 응답용(이미 앱이 간접 사용 중인 버전)
+  path_provider_platform_interface: ^2.1.2
+  plugin_platform_interface: ^2.1.8
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

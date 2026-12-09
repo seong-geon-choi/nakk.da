@@ -49,6 +49,9 @@ class _FakeLocationNotifier extends AsyncNotifier<LocationStatus?>
 
   @override
   Future<String?> resolveWatermarkAddress() async => null;
+
+  @override
+  Future<void> pushTodayTideToWatch() async {}
 }
 
 // Fake VoiceInputNotifier

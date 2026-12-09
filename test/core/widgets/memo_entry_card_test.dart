@@ -3,9 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nakkda/core/widgets/memo_entry_card.dart';
 import 'package:nakkda/features/memo/domain/models/memo_entry.dart';
 
+import '../../helpers/wait_image_load.dart';
+
 Widget _wrap(Widget child) => MaterialApp(home: Scaffold(body: child));
 
 void main() {
+  setUp(mockImageChannels);
+
   group('MemoEntryCard', () {
     testWidgets('텍스트 메모: 시간 헤더 + 텍스트 표시', (tester) async {
       final entry = MemoEntry(
@@ -40,7 +44,7 @@ void main() {
         photoPath: '/nonexistent/path/photo.jpg',
       );
       await tester.pumpWidget(_wrap(MemoEntryCard(entry: entry, savePath: '')));
-      await tester.pump();
+      await waitImageLoad(tester);
 
       expect(find.byIcon(Icons.broken_image), findsOneWidget);
     });

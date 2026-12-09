@@ -1,5 +1,6 @@
 ﻿import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -7,6 +8,7 @@ import 'package:nakkda/features/settings/domain/models/app_settings.dart';
 import 'package:nakkda/features/settings/presentation/settings_provider.dart';
 import 'package:nakkda/features/permission/presentation/permission_provider.dart';
 import 'package:nakkda/features/settings/presentation/settings_screen.dart';
+import 'package:nakkda/features/permission/presentation/permission_items.dart';
 
 /// 테스트용 SettingsNotifier — 실제 SharedPreferences/파일 시스템 없이 동작
 class _FakeSettingsNotifier extends SettingsNotifier {
@@ -43,6 +45,22 @@ Widget _buildSubject({
   );
 }
 
+/// 권한 점검 화면은 provider가 아니라 권한 플러그인을 직접 읽는다 → 채널 가짜 응답.
+void _mockPermissionChannel({required bool granted}) {
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+          const MethodChannel('flutter.baseflow.com/permissions/methods'),
+          (call) async => call.method == 'checkPermissionStatus'
+              ? (granted ? 1 : 0)
+              : null);
+}
+
+/// 긴 설정 목록이 스크롤 없이 한 화면에 들어오도록 큰 화면으로 고정.
+Future<void> _tallSurface(WidgetTester tester) async {
+  await tester.binding.setSurfaceSize(const Size(1080, 6000));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+}
+
 void main() {
   final defaultSettings = AppSettings(
     savePath: '/test/save/path',
@@ -50,73 +68,85 @@ void main() {
     showLocationButton: true,
   );
 
-  final allGranted = {
-    Permission.microphone: PermissionStatus.granted,
-    Permission.locationWhenInUse: PermissionStatus.granted,
-    Permission.camera: PermissionStatus.granted,
-    Permission.photos: PermissionStatus.granted,
-  };
-
-  final allDenied = {
-    Permission.microphone: PermissionStatus.denied,
-    Permission.locationWhenInUse: PermissionStatus.denied,
-    Permission.camera: PermissionStatus.denied,
-    Permission.photos: PermissionStatus.denied,
-  };
+  Map<Permission, PermissionStatus> statuses(PermissionStatus st) => {
+        for (final it in kRequiredPermissionItems)
+          for (final p in it.permissions) p: st,
+      };
+  final allGranted = statuses(PermissionStatus.granted);
+  final allDenied = statuses(PermissionStatus.denied);
 
   group('SettingsScreen', () {
-    testWidgets('저장 위치 항목이 화면에 표시된다', (tester) async {
+    testWidgets('권한 점검 항목에 허용 개수가 표시된다', (tester) async {
+      await _tallSurface(tester);
       await tester.pumpWidget(
         _buildSubject(settings: defaultSettings, permStatuses: allGranted),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('저장 위치 변경'), findsOneWidget);
+      expect(find.text('권한 점검'), findsOneWidget);
+      expect(find.text('5 / 5 허용됨'), findsOneWidget);
     });
 
-    testWidgets('위치 추가 버튼 표시 SwitchListTile이 화면에 표시된다', (tester) async {
+    testWidgets('권한이 모두 거부되면 허용 개수가 0이다', (tester) async {
+      await _tallSurface(tester);
       await tester.pumpWidget(
-        _buildSubject(settings: defaultSettings, permStatuses: allGranted),
+        _buildSubject(settings: defaultSettings, permStatuses: allDenied),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('현장 정보 추가 버튼 표시'), findsOneWidget);
+      expect(find.text('0 / 5 허용됨'), findsOneWidget);
     });
 
-    testWidgets('권한 항목(마이크, 위치, 카메라, 사진)이 권한 하위 화면에 표시된다', (tester) async {
-      // 긴 설정 목록이 한 화면에 들어오도록 큰 화면으로 고정
-      await tester.binding.setSurfaceSize(const Size(1080, 3000));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+    testWidgets('권한 점검 화면에 권한 항목과 메모 저장 위치가 표시된다', (tester) async {
+      _mockPermissionChannel(granted: true);
+      await _tallSurface(tester);
       await tester.pumpWidget(
         _buildSubject(settings: defaultSettings, permStatuses: allGranted),
       );
       await tester.pumpAndSettle();
 
-      // 권한 항목은 '권한 설정' 하위 화면으로 이동했으므로 진입 후 확인
-      await tester.tap(find.text('권한 설정'));
+      await tester.tap(find.text('권한 점검'));
       await tester.pumpAndSettle();
 
-      expect(find.text('마이크'), findsOneWidget);
-      expect(find.text('위치'), findsOneWidget);
-      expect(find.text('카메라'), findsOneWidget);
-      expect(find.text('사진'), findsOneWidget);
-    });
-
-    testWidgets('savePath가 저장 위치 하위 화면에 표시된다', (tester) async {
-      await tester.pumpWidget(
-        _buildSubject(settings: defaultSettings, permStatuses: allGranted),
-      );
-      await tester.pumpAndSettle();
-
-      // 저장 경로는 '저장 위치 변경' 하위 화면에 표시됨
-      await tester.tap(find.text('저장 위치 변경'));
-      await tester.pumpAndSettle();
-
+      for (final t in ['마이크', '위치', '카메라', '사진/동영상', '알림']) {
+        expect(find.text(t), findsOneWidget, reason: t);
+      }
+      expect(find.text('메모 저장 위치'), findsOneWidget);
       expect(find.text('/test/save/path'), findsOneWidget);
     });
 
-    testWidgets('SwitchListTile의 초기값이 settings.showLocationButton과 일치한다',
-        (tester) async {
+    testWidgets('권한이 허용되면 권한 점검 화면에 체크 표시가 나온다', (tester) async {
+      _mockPermissionChannel(granted: true);
+      await _tallSurface(tester);
+      await tester.pumpWidget(
+        _buildSubject(settings: defaultSettings, permStatuses: allGranted),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('권한 점검'));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.check_circle), findsWidgets);
+      expect(find.byIcon(Icons.cancel_outlined), findsNothing);
+    });
+
+    testWidgets('권한이 거부되면 권한 점검 화면에 거부 표시가 나온다', (tester) async {
+      _mockPermissionChannel(granted: false);
+      await _tallSurface(tester);
+      await tester.pumpWidget(
+        _buildSubject(settings: defaultSettings, permStatuses: allDenied),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('권한 점검'));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.cancel_outlined), findsWidgets);
+      expect(find.byIcon(Icons.check_circle), findsNothing);
+    });
+
+    testWidgets('개발자 메뉴의 현장 정보 버튼 스위치가 설정값과 일치한다', (tester) async {
+      await _tallSurface(tester);
       await tester.pumpWidget(
         _buildSubject(
           settings: AppSettings(
@@ -126,40 +156,17 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // SwitchListTile이 2개(위치 버튼, 자동 저장)이므로 첫 번째(위치 버튼)의 value를 확인
-      final switchFinder = find.byType(SwitchListTile);
-      expect(switchFinder, findsWidgets);
-
-      final locationSwitch = tester.widget<SwitchListTile>(switchFinder.first);
-      expect(locationSwitch.value, false);
-    });
-
-    testWidgets('권한이 모두 허용되면 권한 하위 화면에 허용 칩이 표시된다', (tester) async {
-      await tester.binding.setSurfaceSize(const Size(1080, 3000));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(
-        _buildSubject(settings: defaultSettings, permStatuses: allGranted),
-      );
+      // 버전 항목 7회 연타 → 개발자 메뉴
+      final version = find.textContaining('버전');
+      for (var i = 0; i < 7; i++) {
+        await tester.tap(version);
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('권한 설정'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('허용'), findsWidgets);
-    });
-
-    testWidgets('권한이 모두 거부되면 권한 하위 화면에 거부 칩이 표시된다', (tester) async {
-      await tester.binding.setSurfaceSize(const Size(1080, 3000));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(
-        _buildSubject(settings: defaultSettings, permStatuses: allDenied),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('권한 설정'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('거부'), findsWidgets);
+      final tile = find.widgetWithText(SwitchListTile, '현장 정보 추가 버튼 표시');
+      expect(tile, findsOneWidget);
+      expect(tester.widget<SwitchListTile>(tile).value, false);
     });
 
     testWidgets('로딩 중에는 CircularProgressIndicator가 표시된다', (tester) async {
