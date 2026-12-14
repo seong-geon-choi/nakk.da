@@ -46,9 +46,18 @@ class WearListenerService : WearableListenerService() {
                 CatchLogService.pushStateToWatch(this)
                 // 워치 앱 진입 때 설정도 다시 보내, 폰 기본값 변경(앱 업데이트)이 워치에 반영되게.
                 WatchSettings.push(this)
+                // 폰 카메라가 이미 떠 있으면(블랙박스 등 녹화 중) 상태도 알려, 워치가 실행 확인을 다시 묻지 않게.
+                requestCameraState()
             }
             PATH_CHART_REQUEST -> CatchLogService.pushChartStateToWatch(this)
-            PATH_CAMERA_OPEN -> launchCamera()
+            // 이미 떠 있으면(녹화 중일 수 있음) 새로 열지 않는다 — 새로 열면 녹화가 끊긴다.
+            // 대신 미리보기를 다시 켜고 현재 상태를 알린다.
+            PATH_CAMERA_OPEN -> if (CameraLockActivity.current != null) {
+                sendBroadcast(Intent(ACTION_CAMERA_PREVIEW).setPackage(packageName).putExtra("on", true))
+                requestCameraState()
+            } else {
+                launchCamera()
+            }
             PATH_CAMERA_CLOSE ->
                 sendBroadcast(Intent(ACTION_CLOSE_CAMERA).setPackage(packageName))
             // 워치 화면 켜짐/꺼짐에 따라 미리보기 전송 재개/중지(payload 1/0).
@@ -90,6 +99,12 @@ class WearListenerService : WearableListenerService() {
      * 워치 요청으로 폰 카메라(셀카)를 포그라운드로 연다 — 흔들기 카메라와 동일 메커니즘.
      * 오버레이 권한이 있으면 바로 실행, 없으면 전면 인텐트 알림으로 폴백.
      */
+    /** 떠 있는 폰 카메라에 현재 상태를 워치로 다시 보내게 한다(없으면 아무것도 안 함). */
+    private fun requestCameraState() {
+        if (CameraLockActivity.current == null) return
+        sendBroadcast(Intent(ACTION_CAMERA_REPORT).setPackage(packageName))
+    }
+
     private fun launchCamera(autoRecord: Boolean = false) {
         val intent = Intent(this, CameraLockActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -172,5 +187,6 @@ class WearListenerService : WearableListenerService() {
         const val ACTION_CAMERA_PREVIEW = "com.sgchoisg.nakkda.CAMERA_PREVIEW"
         const val ACTION_CAMERA_MODE = "com.sgchoisg.nakkda.CAMERA_MODE"
         const val ACTION_CAMERA_RECORD = "com.sgchoisg.nakkda.CAMERA_RECORD"
+        const val ACTION_CAMERA_REPORT = "com.sgchoisg.nakkda.CAMERA_REPORT"
     }
 }

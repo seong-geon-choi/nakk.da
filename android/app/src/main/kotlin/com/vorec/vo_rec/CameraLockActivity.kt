@@ -66,6 +66,8 @@ class CameraLockActivity : FlutterActivity() {
                 }
                 WearListenerService.ACTION_CAMERA_FLIP ->
                     runOnUiThread { methodChannel?.invokeMethod("remoteFlip", null) }
+                WearListenerService.ACTION_CAMERA_REPORT ->
+                    runOnUiThread { methodChannel?.invokeMethod("remoteState", null) }
                 WearListenerService.ACTION_CAMERA_PREVIEW -> {
                     val on = intent.getBooleanExtra("on", true)
                     runOnUiThread { methodChannel?.invokeMethod("remotePreview", on) }
@@ -98,6 +100,7 @@ class CameraLockActivity : FlutterActivity() {
             addAction(WearListenerService.ACTION_CAMERA_PREVIEW)
             addAction(WearListenerService.ACTION_CAMERA_MODE)
             addAction(WearListenerService.ACTION_CAMERA_RECORD)
+            addAction(WearListenerService.ACTION_CAMERA_REPORT)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(cameraReceiver, filter, RECEIVER_NOT_EXPORTED)

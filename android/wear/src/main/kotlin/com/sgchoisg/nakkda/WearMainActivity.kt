@@ -262,6 +262,12 @@ class WearMainActivity : ComponentActivity() {
             PATH_CAMERA_STATE -> {
                 val f = String(ev.data).split(",")
                 runOnUiThread {
+                    // 폰 카메라가 떠 있다는 뜻 — 페이지 이동·앱 재진입으로 잊었어도 '실행할까요?'를
+                    // 다시 묻지 않는다(다시 실행하면 녹화가 끊길 수 있음). 막 닫기를 보낸 직후는 제외.
+                    if (!cameraLaunched &&
+                        SystemClock.elapsedRealtime() - camCloseSentAt > 5_000L) {
+                        cameraLaunched = true
+                    }
                     val rec = f.getOrNull(1) == "1"
                     if (rec && !camRecording) recStartAt = SystemClock.elapsedRealtime()
                     // 화면을 보지 않아도(파이팅 중) 녹화 시작·정지를 알 수 있게 진동.
@@ -1162,7 +1168,13 @@ class WearMainActivity : ComponentActivity() {
     private fun sendCameraOpen() = sendToPhone(PATH_CAMERA_OPEN)
 
     /** 카메라 페이지에서 빠져나올 때 폰 카메라 화면 닫기를 요청. */
-    private fun sendCameraClose() = sendToPhone(PATH_CAMERA_CLOSE)
+    private fun sendCameraClose() {
+        camCloseSentAt = SystemClock.elapsedRealtime()
+        sendToPhone(PATH_CAMERA_CLOSE)
+    }
+
+    // 마지막으로 폰 카메라 닫기를 보낸 시각 — 닫히는 중에 오는 상태로 다시 '실행 중'이 되지 않게.
+    private var camCloseSentAt = 0L
 
     /**
      * 폰 카메라가 열려 있으면 닫는다(앱·카메라 페이지를 벗어날 때). 화면 꺼짐만으로는 닫지 않는다.

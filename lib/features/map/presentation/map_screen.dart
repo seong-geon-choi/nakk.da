@@ -12,6 +12,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../memo/domain/models/memo_entry.dart';
+import '../domain/follow_pause.dart';
 import '../domain/speed_meter.dart';
 import '../../memo/presentation/memo_provider.dart';
 import '../../location/domain/models/location_status.dart';
@@ -68,7 +69,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
   final List<DateTime?> _measureTimes = [];
   final List<int?> _measureIdx = [];
   bool _measureShowSeg = false;
-  bool _speedKnots = false; // 평균속도 단위: false=km/h, true=kt(노트). 탭으로 전환
+  bool _speedKnots = false; // 속도 단위: false=km/h, true=kt(노트). 탭으로 전환, 마지막 값 저장
+  static const _kSpeedKnots = 'map_speed_knots';
+
+  void _toggleSpeedUnit() {
+    setState(() => _speedKnots = !_speedKnots);
+    SharedPreferences.getInstance().then(
+      (p) => p.setBool(_kSpeedKnots, _speedKnots),
+    );
+  }
+
   bool _showTrack = false;
   bool _showMemoPoints = true; // 메모 지점(파란 마커) 표시 여부. 끄면 숨김
   FavoriteData _favData = const FavoriteData(); // 즐겨찾기(저장 폴더 즐겨찾기.md)
@@ -96,7 +106,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   static const double _toolW = 40; // 툴바 폭(_toolBtn SizedBox 폭과 동일)
   List<TideEvent> _dayTides = const []; // 그날 현황 블록의 만조/간조(조위 곡선용)
   bool _tideFetchTried = false; // 물때 자동 수집 1회 시도 플래그(날짜 바뀌면 리셋)
-  Map<String, List<DateTime>> _catchBySpecies = const {}; // 어종별 기록 시각(시간당 조과 막대)
+  Map<String, List<DateTime>> _catchBySpecies =
+      const {}; // 어종별 기록 시각(시간당 조과 막대)
   Map<String, Color> _counterColors = const {}; // 카운터 어종 → 워치 카운터 색
   Timer? _noGpsTimer;
   bool _dismissedNoGpsCard = false;
@@ -137,7 +148,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _pulseCtrl = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 1400));
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    );
     _loadFromToday();
     _loadTrackPoints();
     _loadPanelPositions();
@@ -148,8 +161,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     });
     _loadSpeedo();
     // 알림 +1·블루투스 리모컨으로 집계가 바뀌면(네이티브) 지도/차트 즉시 갱신.
-    _catchSub = CatchEventsService.instance.onCountsChanged
-        .listen((_) => _onCatchCountsChanged());
+    _catchSub = CatchEventsService.instance.onCountsChanged.listen(
+      (_) => _onCatchCountsChanged(),
+    );
     ref.read(settingsProvider.future).then((s) {
       if (mounted) setState(() => _savePath = s.savePath);
       _loadFavorites();
@@ -216,7 +230,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   // 따로 켜는 버튼 없이 두 가지 경우에만 1초마다 위치를 받아 속도를 보여 준다.
   //  A. 자동: 경로 기록 중이고 시속 5km 이상으로 움직이면 표시, 30초 넘게 멈추면 숨김.
   //  C. 따라가기: 현재 위치 버튼을 한 번 더 누르면 지도가 내 위치를 따라가며 속도 표시
-  //     (멈춰 있으면 5초 주기로 낮춤). 버튼을 다시 누르거나 지도를 손으로 움직이면 해제.
+  //     (멈춰 있으면 5초 주기로 낮춤). 버튼을 다시 누르면 해제. 손으로 지도를 움직이거나
+  //     확대·축소하면 따라가기는 유지하고 잠시(8초) 되돌리기만 멈춤(FollowPause).
   bool _speedAuto = false;
   bool _followMode = false;
   DateTime? _lastLocateTap; // 현재 위치로 이동한 시각(곧 한 번 더 누르면 따라가기)
@@ -224,6 +239,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   LatLng? _followPos; // 따라가기 중 내 위치(지도에 진행 방향 화살표로 표시)
   double? _followHeading; // 진행 방향(도, 북=0). 움직이기 전엔 null → 점으로 표시
   DateTime? _movedHeadingAt; // 이동으로 방향을 계산한 시각(5초 동안은 GPS 방향보다 우선)
+  final _followPause = FollowPause();
   bool _speedSlow = false;
   DateTime? _stillSince;
   double? _speedKmh;
@@ -237,6 +253,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _speedoRight = p.getDouble(_kSpeedoRight);
     _speedoBottom = p.getDouble(_kSpeedoBottom);
     _followIcon = (p.getInt(_kFollowIcon) ?? 0) % _followIconCount;
+    setState(() => _speedKnots = p.getBool(_kSpeedKnots) ?? false);
     _maybeAutoSpeedo();
   }
 
@@ -259,6 +276,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   void _setFollow(bool on) {
     _lastLocateTap = null;
+    _followPause.reset();
     setState(() {
       _followMode = on;
       if (!on) {
@@ -345,11 +363,19 @@ class _MapScreenState extends ConsumerState<MapScreen>
         final now = DateTime.now();
         if (v != null && v >= 3) {
           if (prev != null &&
-              Geolocator.distanceBetween(prev.latitude, prev.longitude,
-                      here.latitude, here.longitude) >=
+              Geolocator.distanceBetween(
+                    prev.latitude,
+                    prev.longitude,
+                    here.latitude,
+                    here.longitude,
+                  ) >=
                   5) {
-            _followHeading = Geolocator.bearingBetween(prev.latitude,
-                prev.longitude, here.latitude, here.longitude);
+            _followHeading = Geolocator.bearingBetween(
+              prev.latitude,
+              prev.longitude,
+              here.latitude,
+              here.longitude,
+            );
             _movedHeadingAt = now;
           } else if (p.headingAccuracy > 0 &&
               (_movedHeadingAt == null ||
@@ -361,7 +387,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _followPos = here;
       }
     });
-    if (_followMode) {
+    if (_followMode && _followPause.canRecenter(DateTime.now())) {
       _mapController.move(here, _mapController.camera.zoom);
     }
     _adjustSpeedRate(v);
@@ -395,8 +421,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   void _nextFollowIcon() {
     setState(() => _followIcon = (_followIcon + 1) % _followIconCount);
-    SharedPreferences.getInstance()
-        .then((p) => p.setInt(_kFollowIcon, _followIcon));
+    SharedPreferences.getInstance().then(
+      (p) => p.setInt(_kFollowIcon, _followIcon),
+    );
   }
 
   Widget _buildFollowMarker() {
@@ -414,8 +441,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       case 0: // 화살표: 아이콘 자체가 진행 방향으로 돈다. 방향을 모르면 점.
         if (h == null) {
           body = Center(
-            child: Container(
-                width: 20, height: 20, decoration: circle),
+            child: Container(width: 20, height: 20, decoration: circle),
           );
         } else {
           body = Center(
@@ -425,8 +451,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
               decoration: circle,
               child: Transform.rotate(
                 angle: rad,
-                child: const Icon(Icons.navigation,
-                    color: Colors.white, size: 24),
+                child: const Icon(
+                  Icons.navigation,
+                  color: Colors.white,
+                  size: 24,
+                ),
               ),
             ),
           );
@@ -439,8 +468,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
             decoration: circle,
             child: Transform.rotate(
               angle: rad - math.pi / 4,
-              child:
-                  const Icon(Icons.explore, color: Colors.white, size: 30),
+              child: const Icon(Icons.explore, color: Colors.white, size: 30),
             ),
           ),
         );
@@ -496,15 +524,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         // 누르면 단위 전환(km/h ↔ kt, 평균 속도 표시와 같은 설정).
-        onTap: () => setState(() => _speedKnots = !_speedKnots),
+        onTap: _toggleSpeedUnit,
         // 끌어서 옮기기(손을 떼면 위치 저장).
         onPanUpdate: (d) {
           final cur = Offset(_speedoRight ?? 12, _speedoBottom ?? 12);
           setState(() {
-            _speedoRight =
-                (cur.dx - d.delta.dx).clamp(0.0, size.width - 80);
-            _speedoBottom =
-                (cur.dy - d.delta.dy).clamp(0.0, size.height - 80);
+            _speedoRight = (cur.dx - d.delta.dx).clamp(0.0, size.width - 80);
+            _speedoBottom = (cur.dy - d.delta.dy).clamp(0.0, size.height - 80);
           });
         },
         onPanEnd: (_) async {
@@ -521,18 +547,24 @@ class _MapScreenState extends ConsumerState<MapScreen>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(text,
-                  style: const TextStyle(
-                      fontSize: 46,
-                      fontWeight: FontWeight.bold,
-                      height: 1.1,
-                      color: Colors.white)),
-              Text(_speedKnots ? 'kt' : 'km/h',
-                  style: const TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.w600,
-                      height: 1.0,
-                      color: Colors.white)),
+              Text(
+                text,
+                style: const TextStyle(
+                  fontSize: 46,
+                  fontWeight: FontWeight.bold,
+                  height: 1.1,
+                  color: Colors.white,
+                ),
+              ),
+              Text(
+                _speedKnots ? 'kt' : 'km/h',
+                style: const TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w600,
+                  height: 1.0,
+                  color: Colors.white,
+                ),
+              ),
             ],
           ),
         ),
@@ -584,12 +616,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final fp = widget.filePath;
     if (fp != null) {
       final file = ref.read(dayFileProvider(fp)).valueOrNull;
-      final date = FileNameParser.parseDate(fp.split('/').last.split('\\').last) ?? DateTime.now();
+      final date =
+          FileNameParser.parseDate(fp.split('/').last.split('\\').last) ??
+          DateTime.now();
       _applyBlocks(file?.blocks ?? [], date);
     } else {
       final savePath = ref.read(settingsProvider).valueOrNull?.savePath ?? '';
-      final file =
-          ref.read(dayFileProvider(todayMemoFilePath(savePath))).valueOrNull;
+      final file = ref
+          .read(dayFileProvider(todayMemoFilePath(savePath)))
+          .valueOrNull;
       _applyBlocks(file?.blocks ?? [], DateTime.now());
     }
   }
@@ -604,10 +639,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
     return null;
   }
 
-  void _applyBlocks(List<dynamic> blocks, DateTime date,
-      {bool resetToggles = true,
-      bool keepCamera = false,
-      bool preserveSelection = false}) {
+  void _applyBlocks(
+    List<dynamic> blocks,
+    DateTime date, {
+    bool resetToggles = true,
+    bool keepCamera = false,
+    bool preserveSelection = false,
+  }) {
     // 재적용 후에도 열린 팝업을 유지하려면 이전 선택을 좌표·시각으로 되찾는다.
     final prevSel = preserveSelection ? _selected : null;
     final pts = <_GpsPoint>[];
@@ -688,7 +726,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final repo = ref.read(memoRepositoryProvider);
       final byDate = <DateTime, List<TrackPoint>>{};
       for (final p in pending) {
-        final d = DateTime(p.timestamp.year, p.timestamp.month, p.timestamp.day);
+        final d = DateTime(
+          p.timestamp.year,
+          p.timestamp.month,
+          p.timestamp.day,
+        );
         byDate.putIfAbsent(d, () => []).add(p);
       }
       for (final entry in byDate.entries) {
@@ -773,8 +815,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final repo = ref.read(memoRepositoryProvider);
     final dayFile = await repo.loadDayFile(date, settings.savePath);
     if (!mounted) return;
-    _applyBlocks(dayFile?.blocks ?? [], date,
-        resetToggles: false, keepCamera: true, preserveSelection: true);
+    _applyBlocks(
+      dayFile?.blocks ?? [],
+      date,
+      resetToggles: false,
+      keepCamera: true,
+      preserveSelection: true,
+    );
     final pts = dayFile?.trackPoints ?? [];
     pts.sort((a, b) => a.timestamp.compareTo(b.timestamp));
     final stays = dayFile?.stayPoints ?? [];
@@ -797,7 +844,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
       lng = _points.first.lng;
     } else {
       try {
-        final pos = await Geolocator.getLastKnownPosition() ??
+        final pos =
+            await Geolocator.getLastKnownPosition() ??
             await Geolocator.getCurrentPosition();
         lat = pos.latitude;
         lng = pos.longitude;
@@ -920,8 +968,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     // 좌표가 비유효하거나 모든 점이 동일 위치인 경우
     // → CameraFit.bounds가 0÷0=NaN → toInt() 크래시 방지
-    if (!minLat.isFinite || !minLng.isFinite ||
-        !maxLat.isFinite || !maxLng.isFinite) {
+    if (!minLat.isFinite ||
+        !minLng.isFinite ||
+        !maxLat.isFinite ||
+        !maxLng.isFinite) {
       return null;
     }
     if (minLat == maxLat && minLng == maxLng) return null;
@@ -957,8 +1007,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final maxLat = allLats.reduce(math.max);
     final minLng = allLngs.reduce(math.min);
     final maxLng = allLngs.reduce(math.max);
-    if (!minLat.isFinite || !minLng.isFinite ||
-        !maxLat.isFinite || !maxLng.isFinite) {
+    if (!minLat.isFinite ||
+        !minLng.isFinite ||
+        !maxLat.isFinite ||
+        !maxLng.isFinite) {
       return;
     }
     if (minLat == maxLat && minLng == maxLng) {
@@ -992,9 +1044,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getString(_kPhotoRange)?.split('-');
       final all = await PhotoMapLoader.load(
-          ref.read(fileListRepositoryProvider),
-          ref.read(memoRepositoryProvider),
-          _savePath);
+        ref.read(fileListRepositoryProvider),
+        ref.read(memoRepositoryProvider),
+        _savePath,
+      );
       if (!mounted) return;
       MonthRange? range = saved != null && saved.length == 2
           ? (int.parse(saved[0]), int.parse(saved[1]))
@@ -1020,9 +1073,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   void _setPhotoRange(MonthRange? r) {
     setState(() => _photoRange = r);
-    SharedPreferences.getInstance().then((p) => r == null
-        ? p.remove(_kPhotoRange)
-        : p.setString(_kPhotoRange, '${r.$1}-${r.$2}'));
+    SharedPreferences.getInstance().then(
+      (p) => r == null
+          ? p.remove(_kPhotoRange)
+          : p.setString(_kPhotoRange, '${r.$1}-${r.$2}'),
+    );
     _fitPhotos();
   }
 
@@ -1030,15 +1085,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void _fitPhotos() {
     final pts = [
       for (final m in filterByMonths(_photoAll, _photoRange))
-        if (m.hasGps) m.latLng
+        if (m.hasGps) m.latLng,
     ];
     if (pts.isEmpty) return;
-    _mapController.fitCamera(CameraFit.coordinates(
-      coordinates: pts,
-      // 위쪽은 기간 막대(약 130) 아래로.
-      padding: const EdgeInsets.fromLTRB(60, 170, 70, 60),
-      maxZoom: 15,
-    ));
+    _mapController.fitCamera(
+      CameraFit.coordinates(
+        coordinates: pts,
+        // 위쪽은 기간 막대(약 130) 아래로.
+        padding: const EdgeInsets.fromLTRB(60, 170, 70, 60),
+        maxZoom: 15,
+      ),
+    );
   }
 
   void _fitFavorites() {
@@ -1048,8 +1105,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final lngs = favs.map((f) => f.lng);
     final minLat = lats.reduce(math.min), maxLat = lats.reduce(math.max);
     final minLng = lngs.reduce(math.min), maxLng = lngs.reduce(math.max);
-    if (!minLat.isFinite || !minLng.isFinite ||
-        !maxLat.isFinite || !maxLng.isFinite) {
+    if (!minLat.isFinite ||
+        !minLng.isFinite ||
+        !maxLat.isFinite ||
+        !maxLng.isFinite) {
       return;
     }
     if (minLat == maxLat && minLng == maxLng) {
@@ -1072,8 +1131,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
       await TrackingService().flushTracking();
       Position? pos = await Geolocator.getLastKnownPosition();
       pos ??= await Geolocator.getCurrentPosition(
-          locationSettings:
-              const LocationSettings(accuracy: LocationAccuracy.low));
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.low,
+        ),
+      );
       if (!mounted) return;
       final here = LatLng(pos.latitude, pos.longitude);
       // 보던 배율은 그대로 두고 위치만 옮긴다.
@@ -1105,7 +1166,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final sorted = _points.toList()
       ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
     return [
-      for (final p in sorted) ?MediaGalleryItem.fromPaths(p.photoPath, p.videoPath),
+      for (final p in sorted)
+        ?MediaGalleryItem.fromPaths(p.photoPath, p.videoPath),
     ];
   }
 
@@ -1118,18 +1180,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
   // zoom 레벨 기준 겹침 판정 거리 (도 단위)
   double _thresholdDeg() => 0.0003 * math.pow(2.0, 15.0 - _zoom);
 
-
   // 분 범위 [startMin, endMin]에 드는 이동경로 점들의 최초~최종 누적 이동거리(km).
   // 시각 순으로 정렬해 연속한 점 사이 거리를 합산한다.
   double _filteredTrackDistanceKm(double startMin, double endMin) {
     final pts = _trackPoints.where((p) {
       final m = p.timestamp.hour * 60 + p.timestamp.minute;
       return m >= startMin && m <= endMin;
-    }).toList()
-      ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    }).toList()..sort((a, b) => a.timestamp.compareTo(b.timestamp));
     var total = 0.0;
     for (var i = 1; i < pts.length; i++) {
-      total += distanceKm(pts[i - 1].lat, pts[i - 1].lng, pts[i].lat, pts[i].lng);
+      total += distanceKm(
+        pts[i - 1].lat,
+        pts[i - 1].lng,
+        pts[i].lat,
+        pts[i].lng,
+      );
     }
     return total;
   }
@@ -1143,15 +1208,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
   // 아니면 직선(Haversine).
   double _measureSegKm(List<TrackPoint> track, int i) {
     final ia = _measureIdx[i], ib = _measureIdx[i + 1];
-    if (ia != null &&
-        ib != null &&
-        ia < track.length &&
-        ib < track.length) {
+    if (ia != null && ib != null && ia < track.length && ib < track.length) {
       return _alongTrackKm(track, ia, ib);
     }
     return distanceKm(
-        _measurePoints[i].latitude, _measurePoints[i].longitude,
-        _measurePoints[i + 1].latitude, _measurePoints[i + 1].longitude);
+      _measurePoints[i].latitude,
+      _measurePoints[i].longitude,
+      _measurePoints[i + 1].latitude,
+      _measurePoints[i + 1].longitude,
+    );
   }
 
   // 경로 인덱스 a~b 사이 이동경로를 따라 거리 합산(km).
@@ -1164,7 +1229,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
     double sum = 0;
     for (var i = a; i < b; i++) {
       sum += distanceKm(
-          track[i].lat, track[i].lng, track[i + 1].lat, track[i + 1].lng);
+        track[i].lat,
+        track[i].lng,
+        track[i + 1].lat,
+        track[i + 1].lng,
+      );
     }
     return sum;
   }
@@ -1250,7 +1319,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final secs = (t1.difference(t0)).inMilliseconds.abs() / 1000.0;
     if (secs <= 0) return null;
     final km = _measureTotalKm(track);
-    return (elapsed: Duration(seconds: secs.round()), kmh: km / (secs / 3600.0));
+    return (
+      elapsed: Duration(seconds: secs.round()),
+      kmh: km / (secs / 3600.0),
+    );
   }
 
   String _fmtDuration(Duration d) {
@@ -1277,11 +1349,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
     try {
       cam = _mapController.camera;
     } catch (_) {
-      return [for (final p in pts) [p]]; // 카메라 미준비: 개별 표시
+      return [
+        for (final p in pts) [p],
+      ]; // 카메라 미준비: 개별 표시
     }
     const clusterPx = 34.0;
     final sp = [
-      for (final p in pts) cam.latLngToScreenPoint(LatLng(p.lat, p.lng))
+      for (final p in pts) cam.latLngToScreenPoint(LatLng(p.lat, p.lng)),
     ];
     final used = List<bool>.filled(pts.length, false);
     final clusters = <List<_GpsPoint>>[];
@@ -1320,7 +1394,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// (같은 어종은 이미 하나의 묶음이므로, 펼침 대상은 서로 다른 종류/어종뿐.)
   /// [labelOut]에는 단독·묶음·펼친 지점 모두 시간 라벨을 담는다(펼친 건 오프셋 포함).
   void _layoutClusters(
-      List<List<_GpsPoint>> clusters, List<Marker> out, List<_TimeLabel> labelOut) {
+    List<List<_GpsPoint>> clusters,
+    List<Marker> out,
+    List<_TimeLabel> labelOut,
+  ) {
     MapCamera? cam;
     try {
       cam = _mapController.camera;
@@ -1334,7 +1411,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
     final centers = [
       for (final g in clusters)
-        cam.latLngToScreenPoint(LatLng(g.first.lat, g.first.lng))
+        cam.latLngToScreenPoint(LatLng(g.first.lat, g.first.lng)),
     ];
     const px = 34.0;
     final used = List<bool>.filled(clusters.length, false);
@@ -1344,7 +1421,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final bundle = <int>[i];
       for (var j = i + 1; j < clusters.length; j++) {
         if (used[j]) continue;
-        final dx = centers[j].x - centers[i].x, dy = centers[j].y - centers[i].y;
+        final dx = centers[j].x - centers[i].x,
+            dy = centers[j].y - centers[i].y;
         if (dx * dx + dy * dy <= px * px) {
           used[j] = true;
           bundle.add(j);
@@ -1362,7 +1440,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
         final ang = -math.pi / 2 + 2 * math.pi * b / bundle.length;
         final off = Offset(r * math.cos(ang), r * math.sin(ang));
         final g = clusters[bundle[b]];
-        out.add(g.length == 1 ? _memoMarker(g.first, off) : _clusterMarker(g, off));
+        out.add(
+          g.length == 1 ? _memoMarker(g.first, off) : _clusterMarker(g, off),
+        );
         labelOut.add(_groupLabel(g, off)); // 펼친 마커 위에 시각/범위 라벨
       }
     }
@@ -1370,8 +1450,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   // 자동 경로 점이 메모/찍은 좌표와 사실상 같은 지점이면 표시를 생략한다(메모 밑에
   // 숨김). 연결선은 실제 좌표로 그대로 통과하므로 궤적에는 영향 없다.
-  bool _routePointHidden(TrackPoint p, double threshold,
-      List<_GpsPoint> points, List<TrackPoint> track) {
+  bool _routePointHidden(
+    TrackPoint p,
+    double threshold,
+    List<_GpsPoint> points,
+    List<TrackPoint> track,
+  ) {
     for (final m in points) {
       if ((m.lat - p.lat).abs() < threshold &&
           (m.lng - p.lng).abs() < threshold) {
@@ -1391,7 +1475,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   // 경로 점의 시간 라벨이 메모/조과 지점과 같은 위치(threshold)·같은 시각(±1분)에
   // 겹치면 true. 중복 라벨을 피하려 이 경우 경로(주황) 라벨을 생략한다.
   bool _trackLabelRedundant(
-      TrackPoint p, List<_GpsPoint> points, double threshold) {
+    TrackPoint p,
+    List<_GpsPoint> points,
+    double threshold,
+  ) {
     final pMin = p.timestamp.hour * 60 + p.timestamp.minute;
     for (final m in points) {
       if ((m.lat - p.lat).abs() < threshold &&
@@ -1410,7 +1497,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   //  (2) 겹침 회피: 남은 라벨이 '이미 배치한 모든 라벨'과 박스로 겹치면(minX·minY),
   //      세로로 ±step씩 어긋트려 빈 자리를 찾는다(끝내 없으면 생략).
   List<({TrackPoint tp, double yOff})> _spacedTrackLabels(
-      List<TrackPoint> track, List<_GpsPoint> points, double threshold) {
+    List<TrackPoint> track,
+    List<_GpsPoint> points,
+    double threshold,
+  ) {
     if (track.isEmpty) return const [];
     final MapCamera cam;
     try {
@@ -1438,7 +1528,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
       for (final off in offsets) {
         final cy = sp.y + off;
         final clash = kept.any(
-            (k) => (sp.x - k.x).abs() < minX && (cy - k.y).abs() < minY);
+          (k) => (sp.x - k.x).abs() < minX && (cy - k.y).abs() < minY,
+        );
         if (!clash) {
           chosen = off;
           break;
@@ -1484,20 +1575,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
       while (d <= len) {
         final t = d / len;
         final ll = cam.pointToLatLng(math.Point(ax + dx * t, ay + dy * t));
-        markers.add(Marker(
-          point: ll,
-          width: 16,
-          height: 16,
-          child: Center(
-            child: Transform.rotate(
-              angle: ang,
-              child: const CustomPaint(
-                size: Size(9, 9),
-                painter: _DirectionArrowPainter(),
+        markers.add(
+          Marker(
+            point: ll,
+            width: 16,
+            height: 16,
+            child: Center(
+              child: Transform.rotate(
+                angle: ang,
+                child: const CustomPaint(
+                  size: Size(9, 9),
+                  painter: _DirectionArrowPainter(),
+                ),
               ),
             ),
           ),
-        ));
+        );
         d += spacing;
       }
       acc = d - len;
@@ -1594,11 +1687,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 ],
               ),
               child: Center(
-                child: Text('${group.length}',
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold)),
+                child: Text(
+                  '${group.length}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
               ),
             ),
           ),
@@ -1632,9 +1728,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-              child: Text('이 위치의 지점 ${sorted.length}개',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 15)),
+              child: Text(
+                '이 위치의 지점 ${sorted.length}개',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                ),
+              ),
             ),
             Flexible(
               child: ListView.builder(
@@ -1649,13 +1749,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       radius: 8,
                       backgroundColor: _pointColor(p),
                     ),
-                    title: Text('${p.timeLabel}  $sub',
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    title: Text(
+                      '${p.timeLabel}  $sub',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     onTap: () {
                       Navigator.pop(ctx);
                       setState(() => _selected = p);
                       _mapController.move(
-                          LatLng(p.lat, p.lng), math.max(_zoom, 16.0));
+                        LatLng(p.lat, p.lng),
+                        math.max(_zoom, 16.0),
+                      );
                     },
                   );
                 },
@@ -1841,26 +1946,33 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ? last
         : FavoriteStore.defaultCategory;
     final r = await _askFavorite(
-        title: '즐겨찾기 추가',
-        okLabel: '추가',
-        name: '포인트 ${_favorites.length + 1}',
-        category: cat);
+      title: '즐겨찾기 추가',
+      okLabel: '추가',
+      name: '포인트 ${_favorites.length + 1}',
+      category: cat,
+    );
     if (r == null) return;
-    final ok = await _saveFavData(r.data.copyWith(points: [
-      ...r.data.points,
-      FavoritePoint(
-        name: r.name,
-        memo: r.memo,
-        lat: latlng.latitude,
-        lng: latlng.longitude,
-        created: DateTime.now(),
-        category: r.category,
+    final ok = await _saveFavData(
+      r.data.copyWith(
+        points: [
+          ...r.data.points,
+          FavoritePoint(
+            name: r.name,
+            memo: r.memo,
+            lat: latlng.latitude,
+            lng: latlng.longitude,
+            created: DateTime.now(),
+            category: r.category,
+          ),
+        ],
       ),
-    ]));
+    );
     if (!ok) return;
     try {
-      await (await SharedPreferences.getInstance())
-          .setString(_kFavLastCatKey, r.category);
+      await (await SharedPreferences.getInstance()).setString(
+        _kFavLastCatKey,
+        r.category,
+      );
     } catch (_) {}
     // 추가한 카테고리가 숨겨져 있었으면 보이게.
     if (_hiddenFavCats.contains(r.category)) {
@@ -1873,11 +1985,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Future<void> _editFavorite(int i) async {
     final f = _favorites[i];
     final r = await _askFavorite(
-        title: '즐겨찾기 수정',
-        okLabel: '저장',
-        name: f.name,
-        memo: f.memo,
-        category: f.category);
+      title: '즐겨찾기 수정',
+      okLabel: '저장',
+      name: f.name,
+      memo: f.memo,
+      category: f.category,
+    );
     if (r == null) return;
     final points = [...r.data.points];
     points[i] = f.copyWith(name: r.name, memo: r.memo, category: r.category);
@@ -1894,7 +2007,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
     if (ok != true) return;
     if (await _saveFavData(
-        _favData.copyWith(points: [..._favorites]..removeAt(i)))) {
+      _favData.copyWith(points: [..._favorites]..removeAt(i)),
+    )) {
       _showToastMessage('즐겨찾기 삭제됨');
     }
   }
@@ -1949,25 +2063,35 @@ class _MapScreenState extends ConsumerState<MapScreen>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(children: [
-                Icon(Icons.star, color: color),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(f.name,
+              Row(
+                children: [
+                  Icon(Icons.star, color: color),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      f.name,
                       style: const TextStyle(
-                          fontWeight: FontWeight.bold, fontSize: 16)),
-                ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(10),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
                   ),
-                  child: Text(f.category,
-                      style: TextStyle(fontSize: 12, color: color)),
-                ),
-              ]),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      f.category,
+                      style: TextStyle(fontSize: 12, color: color),
+                    ),
+                  ),
+                ],
+              ),
               if (f.memo.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text(f.memo),
@@ -1979,8 +2103,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 child: Text(
                   '저장 ${FavoriteStore.formatCreated(f.created)}',
                   style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+                    fontSize: 12,
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -2015,7 +2140,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// 즐겨찾기 이름·메모·카테고리 입력. 취소 시 null. 이름을 비우면 기본 이름.
   /// 창에서 새로 만든 카테고리는 반환 data에 들어 있다(저장은 호출 쪽에서).
   Future<({String name, String memo, String category, FavoriteData data})?>
-      _askFavorite({
+  _askFavorite({
     required String title,
     required String okLabel,
     required String category,
@@ -2028,10 +2153,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final defaultName = name;
     var data = _favData;
     if (data.category(category) == null) {
-      data = data.copyWith(categories: [
-        ...data.categories,
-        FavoriteCategory(category, data.nextColor()),
-      ]);
+      data = data.copyWith(
+        categories: [
+          ...data.categories,
+          FavoriteCategory(category, data.nextColor()),
+        ],
+      );
     }
     var selected = category;
     var resetTick = 0; // 새 카테고리 취소 시 선택칸을 원래 값으로 다시 그리기용
@@ -2064,12 +2191,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     for (final c in FavoriteStore.ordered(data.categories))
                       DropdownMenuItem(
                         value: c.name,
-                        child: Row(children: [
-                          CircleAvatar(
-                              radius: 7, backgroundColor: Color(c.color)),
-                          const SizedBox(width: 8),
-                          Text(c.name),
-                        ]),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 7,
+                              backgroundColor: Color(c.color),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(c.name),
+                          ],
+                        ),
                       ),
                     const DropdownMenuItem(
                       value: newCat,
@@ -2082,23 +2213,28 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       setLocal(() => selected = v);
                       return;
                     }
-                    final n = await askCategoryName(ctx,
-                        existing: data.categories);
+                    final n = await askCategoryName(
+                      ctx,
+                      existing: data.categories,
+                    );
                     if (n == null) {
                       setLocal(() => resetTick++); // 선택을 원래대로 되돌려 그림
                       return;
                     }
                     setLocal(() {
-                      data = data.copyWith(categories: [
-                        ...data.categories,
-                        FavoriteCategory(n, data.nextColor()),
-                      ]);
+                      data = data.copyWith(
+                        categories: [
+                          ...data.categories,
+                          FavoriteCategory(n, data.nextColor()),
+                        ],
+                      );
                       selected = n;
                     });
                   },
                   // 새 카테고리를 만들면 다시 그려 선택값을 반영.
                   key: ValueKey(
-                      '${data.categories.length}-$selected-$resetTick'),
+                    '${data.categories.length}-$selected-$resetTick',
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -2116,11 +2252,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('취소')),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('취소'),
+            ),
             FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: Text(okLabel)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(okLabel),
+            ),
           ],
         ),
       ),
@@ -2158,10 +2296,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('취소'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-              child: const Text('추가')),
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('추가'),
+          ),
         ],
       ),
     );
@@ -2185,8 +2326,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// 드래그 중이면 실시간 위치, 아니면 저장된 지점 위치를 반환.
   LatLng _pinLatLng(int index, CommutePin pin) =>
       (index == _draggingPin && _dragLatLng != null)
-          ? _dragLatLng!
-          : LatLng(pin.lat, pin.lng);
+      ? _dragLatLng!
+      : LatLng(pin.lat, pin.lng);
 
   /// 지점 핀을 길게 누르면 이동 모드 진입(핀이 커지고 빨간색으로 표시됨).
   void _onPinDragStart(int index) {
@@ -2214,8 +2355,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     });
     if (latlng == null || index >= _favorites.length) return;
     final points = [..._favorites];
-    points[index] =
-        points[index].copyWith(lat: latlng.latitude, lng: latlng.longitude);
+    points[index] = points[index].copyWith(
+      lat: latlng.latitude,
+      lng: latlng.longitude,
+    );
     if (await _saveFavData(_favData.copyWith(points: points)) && mounted) {
       _showToastMessage('즐겨찾기 위치를 이동했습니다');
     }
@@ -2227,8 +2370,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final box = _mapStackKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
     final local = box.globalToLocal(globalPosition);
-    final latlng =
-        _mapController.camera.pointToLatLng(math.Point(local.dx, local.dy));
+    final latlng = _mapController.camera.pointToLatLng(
+      math.Point(local.dx, local.dy),
+    );
     setState(() => _dragLatLng = latlng);
   }
 
@@ -2262,8 +2406,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void _onTrackMarkerTap(TrackPoint p, List<TrackPoint> track) {
     if (_measureMode) {
       final idx = track.indexOf(p);
-      setState(() => _measureAdd(
-          LatLng(p.lat, p.lng), p.timestamp, idx >= 0 ? idx : null));
+      setState(
+        () => _measureAdd(
+          LatLng(p.lat, p.lng),
+          p.timestamp,
+          idx >= 0 ? idx : null,
+        ),
+      );
       return;
     }
     _showTrackTime(p);
@@ -2273,7 +2422,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void _showStayInfo(StayPoint p) {
     final mins = p.dwell.inMinutes;
     final dur = mins >= 60 ? '${mins ~/ 60}시간 ${mins % 60}분' : '$mins분';
-    _showToastMessage('체류 ${DateFormatter.toTimeString(p.start)}~${DateFormatter.toTimeString(p.end)} ($dur)');
+    _showToastMessage(
+      '체류 ${DateFormatter.toTimeString(p.start)}~${DateFormatter.toTimeString(p.end)} ($dur)',
+    );
   }
 
   /// 경로 표시 중, 탭 위치에서 화면상 가장 가까운 이동지점의 시각을 토스트로 표시.
@@ -2321,10 +2472,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final savePath = ref.read(settingsProvider).valueOrNull?.savePath ?? '';
     if (savePath.isEmpty) return;
     final remaining = _trackPoints
-        .where((q) => !(q.lat == p.lat &&
-            q.lng == p.lng &&
-            q.timestamp == p.timestamp &&
-            q.marked == p.marked))
+        .where(
+          (q) =>
+              !(q.lat == p.lat &&
+                  q.lng == p.lng &&
+                  q.timestamp == p.timestamp &&
+                  q.marked == p.marked),
+        )
         .toList();
     await ref
         .read(memoRepositoryProvider)
@@ -2338,14 +2492,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Widget build(BuildContext context) {
     final showTrackingButton =
         ref.watch(settingsProvider).valueOrNull?.showTrackingButton ?? true;
-    final commuteEnabled = ref.watch(settingsProvider
-        .select((s) => s.valueOrNull?.commuteAlarmEnabled ?? false));
-    final commutePins = ref.watch(settingsProvider
-        .select((s) => s.valueOrNull?.commutePins ?? const <CommutePin>[]));
-    final commuteRadius = ref.watch(settingsProvider
-        .select((s) => s.valueOrNull?.commuteRadius ?? 200));
-    final commuteActive = ref.watch(settingsProvider
-        .select((s) => s.valueOrNull?.commuteAlarmActive ?? true));
+    final commuteEnabled = ref.watch(
+      settingsProvider.select(
+        (s) => s.valueOrNull?.commuteAlarmEnabled ?? false,
+      ),
+    );
+    final commutePins = ref.watch(
+      settingsProvider.select(
+        (s) => s.valueOrNull?.commutePins ?? const <CommutePin>[],
+      ),
+    );
+    final commuteRadius = ref.watch(
+      settingsProvider.select((s) => s.valueOrNull?.commuteRadius ?? 200),
+    );
+    final commuteActive = ref.watch(
+      settingsProvider.select((s) => s.valueOrNull?.commuteAlarmActive ?? true),
+    );
     // 시간대 필터 적용된 지점 목록(렌더링 전반에서 이 목록을 사용).
     final dataRange = _dataMinuteRange();
     // 메모 지점 숨김 시 isMemo 지점 제외. 시간대 필터도 함께 적용.
@@ -2381,8 +2543,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final markedCount = fTrack.where((p) => p.marked).length;
     // 메모 타임스탬프를 파일명 날짜 + HH:mm 으로 재구성해 트래킹과 동일한 기준으로 비교
     DateTime memoFullTs(_PlacedPoint p) => DateTime(
-          _loadedDate.year, _loadedDate.month, _loadedDate.day,
-          p.point.timestamp.hour, p.point.timestamp.minute);
+      _loadedDate.year,
+      _loadedDate.month,
+      _loadedDate.day,
+      p.point.timestamp.hour,
+      p.point.timestamp.minute,
+    );
     // 연결선: 현재 '보이는' 모든 마커(메모·조과·현황 + 이동경로)를 시간순 단일 선으로.
     // 이동경로 점·체류지점은 route 토글(_showTrack) ON일 때만 노드로 포함(찍은 좌표는 항상 포함).
     final lineNodes = <MapEntry<DateTime, LatLng>>[
@@ -2435,8 +2601,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
               _baseMap == 1
                   ? Icons.satellite_alt
                   : _baseMap == 2
-                      ? Icons.waves
-                      : Icons.map,
+                  ? Icons.waves
+                  : Icons.map,
               color: _baseMap == 0
                   ? null
                   : Theme.of(context).colorScheme.primary,
@@ -2459,1010 +2625,1209 @@ class _MapScreenState extends ConsumerState<MapScreen>
         children: [
           Expanded(
             child: Stack(
-        key: _mapStackKey,
-        children: [
-          FlutterMap(
-            key: ValueKey('${_loadedDate.toIso8601String()}#$_reloadSeq'),
-            mapController: _mapController,
-            options: MapOptions(
-              initialCameraFit: widget.targetLat != null ? null : _cameraFit(),
-              initialCenter: widget.targetLat != null
-                  ? LatLng(widget.targetLat!, widget.targetLng!)
-                  : _initialCenter,
-              initialZoom: widget.targetLat != null ? 16 : 15,
-              onMapReady: () {
-                if (widget.targetLat != null && mounted) {
-                  _mapController.move(
-                      LatLng(widget.targetLat!, widget.targetLng!), 16);
-                }
-              },
-              onTap: (_, latlng) {
-                // 측정 모드일 때만 거리 측정 점 추가. 경로 점 근처면 스냅해 시각도 기록
-                // (시작/끝 점 시각으로 시간·평균속도 계산). 그 외엔 좌표만(거리만).
-                if (_measureMode) {
-                  // 경로가 보일 때만 경로 점에 스냅(마커를 눌러 선택하는 개념).
-                  final idx =
-                      _showTrack ? _nearestTrackIdx(latlng, fTrack) : -1;
-                  setState(() {
-                    if (idx >= 0) {
-                      final tp = fTrack[idx];
-                      _measureAdd(
-                          LatLng(tp.lat, tp.lng), tp.timestamp, idx);
-                    } else {
-                      _measureAdd(latlng, null, null);
-                    }
-                  });
-                  return;
-                }
-                _showNearestTrackTime(latlng, fTrack);
-              },
-              onLongPress: (_, latlng) => _onMapLongPress(latlng),
-              onPositionChanged: (camera, hasGesture) {
-                // 손으로 지도를 움직이면 따라가기 해제(속도 자동 표시는 그대로).
-                if (hasGesture && _followMode) _setFollow(false);
-                if ((camera.zoom - _zoom).abs() >= 0.5) {
-                  setState(() => _zoom = camera.zoom);
-                }
-              },
-            ),
-            children: [
-              ..._baseMapLayers(),
-              // 출퇴근 알림 지점: 반경 원 + 핀(탭하면 삭제, 길게 눌러 드래그 이동)
-              if (commuteEnabled && commuteActive && commutePins.isNotEmpty) ...[
-                CircleLayer(
-                  circles: [
-                    for (var i = 0; i < commutePins.length; i++)
-                      CircleMarker(
-                        point: _pinLatLng(i, commutePins[i]),
-                        radius: commuteRadius.toDouble(),
-                        useRadiusInMeter: true,
-                        color: const Color(0x2218A0FF),
-                        borderColor: const Color(0xFF1976D2),
-                        borderStrokeWidth: 2,
+              key: _mapStackKey,
+              children: [
+                FlutterMap(
+                  key: ValueKey('${_loadedDate.toIso8601String()}#$_reloadSeq'),
+                  mapController: _mapController,
+                  options: MapOptions(
+                    initialCameraFit: widget.targetLat != null
+                        ? null
+                        : _cameraFit(),
+                    initialCenter: widget.targetLat != null
+                        ? LatLng(widget.targetLat!, widget.targetLng!)
+                        : _initialCenter,
+                    initialZoom: widget.targetLat != null ? 16 : 15,
+                    onMapReady: () {
+                      if (widget.targetLat != null && mounted) {
+                        _mapController.move(
+                          LatLng(widget.targetLat!, widget.targetLng!),
+                          16,
+                        );
+                      }
+                    },
+                    onTap: (_, latlng) {
+                      // 측정 모드일 때만 거리 측정 점 추가. 경로 점 근처면 스냅해 시각도 기록
+                      // (시작/끝 점 시각으로 시간·평균속도 계산). 그 외엔 좌표만(거리만).
+                      if (_measureMode) {
+                        // 경로가 보일 때만 경로 점에 스냅(마커를 눌러 선택하는 개념).
+                        final idx = _showTrack
+                            ? _nearestTrackIdx(latlng, fTrack)
+                            : -1;
+                        setState(() {
+                          if (idx >= 0) {
+                            final tp = fTrack[idx];
+                            _measureAdd(
+                              LatLng(tp.lat, tp.lng),
+                              tp.timestamp,
+                              idx,
+                            );
+                          } else {
+                            _measureAdd(latlng, null, null);
+                          }
+                        });
+                        return;
+                      }
+                      _showNearestTrackTime(latlng, fTrack);
+                    },
+                    onLongPress: (_, latlng) => _onMapLongPress(latlng),
+                    onPositionChanged: (camera, hasGesture) {
+                      // 손으로 움직이거나 확대·축소해도 따라가기는 유지, 잠시 되돌리기만 멈춤.
+                      if (hasGesture && _followMode) {
+                        _followPause.onGesture(DateTime.now());
+                      }
+                      if ((camera.zoom - _zoom).abs() >= 0.5) {
+                        setState(() => _zoom = camera.zoom);
+                      }
+                    },
+                  ),
+                  children: [
+                    ..._baseMapLayers(),
+                    // 출퇴근 알림 지점: 반경 원 + 핀(탭하면 삭제, 길게 눌러 드래그 이동)
+                    if (commuteEnabled &&
+                        commuteActive &&
+                        commutePins.isNotEmpty) ...[
+                      CircleLayer(
+                        circles: [
+                          for (var i = 0; i < commutePins.length; i++)
+                            CircleMarker(
+                              point: _pinLatLng(i, commutePins[i]),
+                              radius: commuteRadius.toDouble(),
+                              useRadiusInMeter: true,
+                              color: const Color(0x2218A0FF),
+                              borderColor: const Color(0xFF1976D2),
+                              borderStrokeWidth: 2,
+                            ),
+                        ],
                       ),
-                  ],
-                ),
-                MarkerLayer(
-                  markers: [
-                    for (var i = 0; i < commutePins.length; i++)
-                      Marker(
-                        point: _pinLatLng(i, commutePins[i]),
-                        width: 40,
-                        height: 40,
-                        child: GestureDetector(
-                          onTap: () => _removeCommutePin(i),
-                          onLongPressStart: (_) => _onPinDragStart(i),
-                          onLongPressMoveUpdate: (d) =>
-                              _onPinDragUpdate(d.globalPosition),
-                          onLongPressEnd: (_) => _onPinDragEnd(i),
-                          child: Icon(
-                            Icons.train,
-                            color: _draggingPin == i
-                                ? const Color(0xFFD32F2F)
-                                : const Color(0xFF1976D2),
-                            size: _draggingPin == i ? 40 : 32,
+                      MarkerLayer(
+                        markers: [
+                          for (var i = 0; i < commutePins.length; i++)
+                            Marker(
+                              point: _pinLatLng(i, commutePins[i]),
+                              width: 40,
+                              height: 40,
+                              child: GestureDetector(
+                                onTap: () => _removeCommutePin(i),
+                                onLongPressStart: (_) => _onPinDragStart(i),
+                                onLongPressMoveUpdate: (d) =>
+                                    _onPinDragUpdate(d.globalPosition),
+                                onLongPressEnd: (_) => _onPinDragEnd(i),
+                                child: Icon(
+                                  Icons.train,
+                                  color: _draggingPin == i
+                                      ? const Color(0xFFD32F2F)
+                                      : const Color(0xFF1976D2),
+                                  size: _draggingPin == i ? 40 : 32,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                    // 연결(_showLines): 보이는 모든 마커를 시간순 단일 선으로 연결.
+                    // 이동경로만 켜진 경우엔 트랙 점들을 잇는 기존 경로선과 동일해진다.
+                    if (_showLines && linePoints.length >= 2) ...[
+                      PolylineLayer(
+                        polylines: [
+                          Polyline(
+                            points: linePoints,
+                            color: const Color(0xFFFF6D00),
+                            strokeWidth: 6.0,
                           ),
-                        ),
+                        ],
                       ),
-                  ],
-                ),
-              ],
-              // 연결(_showLines): 보이는 모든 마커를 시간순 단일 선으로 연결.
-              // 이동경로만 켜진 경우엔 트랙 점들을 잇는 기존 경로선과 동일해진다.
-              if (_showLines && linePoints.length >= 2) ...[
-                PolylineLayer(
-                  polylines: [
-                    Polyline(
-                      points: linePoints,
-                      color: const Color(0xFFFF6D00),
-                      strokeWidth: 6.0,
-                    ),
-                  ],
-                ),
-                // 진행 방향 화살표(선 안, 화면 픽셀 균일 간격)
-                MarkerLayer(markers: _directionArrows(linePoints)),
-              ],
-              // 이동경로 좌표: 길게 누르면 삭제할 수 있게 마커로 렌더(투명한 큰
-              // 히트 영역 안에 작은 점). 겹칠 때 선 모양이 흐트러지지 않도록 충분히
-              // 확대(줌 ≥ 15)했을 때만 표시하고, 축소 상태에선 선만 깔끔히 보인다.
-              if ((_showTrack || _showTimes) && fTrack.isNotEmpty && _zoom >= 13.0)
-                MarkerLayer(
-                  markers: [
-                    for (final p in fTrack)
-                      if (!p.marked &&
-                          !_routePointHidden(p, markerThreshold, fPoints, fTrack))
-                        Marker(
-                          point: LatLng(p.lat, p.lng),
-                          width: 24,
-                          height: 24,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => _onTrackMarkerTap(p, fTrack),
-                            onLongPress: () => _confirmDeleteTrackPoint(p),
-                            child: Center(
+                      // 진행 방향 화살표(선 안, 화면 픽셀 균일 간격)
+                      MarkerLayer(markers: _directionArrows(linePoints)),
+                    ],
+                    // 이동경로 좌표: 길게 누르면 삭제할 수 있게 마커로 렌더(투명한 큰
+                    // 히트 영역 안에 작은 점). 겹칠 때 선 모양이 흐트러지지 않도록 충분히
+                    // 확대(줌 ≥ 15)했을 때만 표시하고, 축소 상태에선 선만 깔끔히 보인다.
+                    if ((_showTrack || _showTimes) &&
+                        fTrack.isNotEmpty &&
+                        _zoom >= 13.0)
+                      MarkerLayer(
+                        markers: [
+                          for (final p in fTrack)
+                            if (!p.marked &&
+                                !_routePointHidden(
+                                  p,
+                                  markerThreshold,
+                                  fPoints,
+                                  fTrack,
+                                ))
+                              Marker(
+                                point: LatLng(p.lat, p.lng),
+                                width: 24,
+                                height: 24,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => _onTrackMarkerTap(p, fTrack),
+                                  onLongPress: () =>
+                                      _confirmDeleteTrackPoint(p),
+                                  child: Center(
+                                    child: Container(
+                                      width: 9,
+                                      height: 9,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: const Color(0xCCFF6D00),
+                                        border: Border.all(
+                                          color: Colors.white,
+                                          width: 1,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                        ],
+                      ),
+                    // 사용자가 '좌표 찍기'로 남긴 지점: 항상 눈에 띄는 체크 표시로 렌더.
+                    // 연결선(폴리라인)보다 뒤에 두어 선이 체크 표시를 덮지 않게 한다.
+                    if (markedCount > 0)
+                      MarkerLayer(
+                        markers: [
+                          for (final p in fTrack)
+                            if (p.marked)
+                              Marker(
+                                point: LatLng(p.lat, p.lng),
+                                width: 30,
+                                height: 30,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => _onTrackMarkerTap(p, fTrack),
+                                  onLongPress: () =>
+                                      _confirmDeleteTrackPoint(p),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: const Color(0xFF6A1B9A),
+                                      border: Border.all(
+                                        color: Colors.white,
+                                        width: 2,
+                                      ),
+                                      boxShadow: const [
+                                        BoxShadow(
+                                          blurRadius: 4,
+                                          color: Color(0x66000000),
+                                        ),
+                                      ],
+                                    ),
+                                    child: const Center(
+                                      child: CheckMark(
+                                        size: 20,
+                                        strokeWidth: 3.0,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                        ],
+                      ),
+                    // 즐겨찾기 포인트: ⭐ 마커, 확대(줌 12 이상)하면 이름도 표시. 탭하면 정보·수정·삭제,
+                    // 길게 눌러 끌면 위치 이동.
+                    if (_showFavorites && _favorites.isNotEmpty)
+                      MarkerLayer(
+                        markers: [
+                          for (var i = 0; i < _favorites.length; i++)
+                            if (!_hiddenFavCats.contains(
+                              _favorites[i].category,
+                            ))
+                              Marker(
+                                point:
+                                    (i == _draggingFav && _dragLatLng != null)
+                                    ? _dragLatLng!
+                                    : LatLng(
+                                        _favorites[i].lat,
+                                        _favorites[i].lng,
+                                      ),
+                                // 별(26)이 좌표 정중앙에 오도록 위 26 빈칸 + 별 + 아래 이름칸(26).
+                                width: 120,
+                                height: 78,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.deferToChild,
+                                  onTap: () => _showFavoriteSheet(i),
+                                  onLongPressStart: (_) => _onFavDragStart(i),
+                                  onLongPressMoveUpdate: (d) =>
+                                      _onPinDragUpdate(d.globalPosition),
+                                  onLongPressEnd: (_) => _onFavDragEnd(i),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const SizedBox(height: 26),
+                                      Container(
+                                        width: 26,
+                                        height: 26,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: Color(
+                                            _favData.colorOf(
+                                              _favorites[i].category,
+                                            ),
+                                          ),
+                                          // 이동 중이면 빨간 굵은 테두리.
+                                          border: _draggingFav == i
+                                              ? Border.all(
+                                                  color: const Color(
+                                                    0xFFD32F2F,
+                                                  ),
+                                                  width: 3,
+                                                )
+                                              : Border.all(
+                                                  color: Colors.white,
+                                                  width: 1.5,
+                                                ),
+                                          boxShadow: const [
+                                            BoxShadow(
+                                              blurRadius: 3,
+                                              color: Color(0x66000000),
+                                            ),
+                                          ],
+                                        ),
+                                        child: const Icon(
+                                          Icons.star,
+                                          color: Colors.white,
+                                          size: 16,
+                                        ),
+                                      ),
+                                      if (_zoom >= 12)
+                                        Container(
+                                          margin: const EdgeInsets.only(top: 2),
+                                          constraints: const BoxConstraints(
+                                            maxHeight: 22,
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                            vertical: 1,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xCCFFFFFF),
+                                            borderRadius: BorderRadius.circular(
+                                              4,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            _favorites[i].name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: Colors.black87,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                        ],
+                      ),
+                    // 자동 감지된 체류지점: 이동경로(route) 토글과 함께 노출. 탭하면 체류 시간 표시.
+                    if (_showTrack && _stayPoints.isNotEmpty)
+                      MarkerLayer(
+                        markers: [
+                          for (final p in _stayPoints)
+                            if (_timeFilter == null || _passMinute(p.start))
+                              Marker(
+                                point: LatLng(p.lat, p.lng),
+                                width: 34,
+                                height: 34,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => _showStayInfo(p),
+                                  // 터치 영역(34)은 유지하고 보이는 아이콘만 2/3(23), 이동경로와 같은 색.
+                                  child: Center(
+                                    child: Container(
+                                      width: 23,
+                                      height: 23,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: const Color(0xFFFF6D00),
+                                        border: Border.all(
+                                          color: Colors.white,
+                                          width: 1.5,
+                                        ),
+                                        boxShadow: const [
+                                          BoxShadow(
+                                            blurRadius: 3,
+                                            color: Color(0x66000000),
+                                          ),
+                                        ],
+                                      ),
+                                      child: const Center(
+                                        child: Icon(
+                                          Icons.pause,
+                                          color: Colors.white,
+                                          size: 12,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                        ],
+                      ),
+                    // ── 거리 측정 자: 연결선 + 번호 점 + (옵션) 구간거리 라벨 ──
+                    if (_measurePoints.length >= 2)
+                      PolylineLayer(
+                        polylines: [
+                          Polyline(
+                            points: _measurePathPoints(fTrack),
+                            color: const Color(0xFFFFC107),
+                            strokeWidth: 3,
+                          ),
+                        ],
+                      ),
+                    if (_measureShowSeg && _measurePoints.length >= 2)
+                      MarkerLayer(
+                        markers: [
+                          for (int i = 0; i < _measurePoints.length - 1; i++)
+                            Marker(
+                              point: LatLng(
+                                (_measurePoints[i].latitude +
+                                        _measurePoints[i + 1].latitude) /
+                                    2,
+                                (_measurePoints[i].longitude +
+                                        _measurePoints[i + 1].longitude) /
+                                    2,
+                              ),
+                              width: 72,
+                              height: 20,
                               child: Container(
-                                width: 9,
-                                height: 9,
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xCC6A1B9A),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  _fmtDistanceKm(_measureSegKm(fTrack, i)),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    if (_measurePoints.isNotEmpty)
+                      MarkerLayer(
+                        markers: [
+                          for (int i = 0; i < _measurePoints.length; i++)
+                            Marker(
+                              point: _measurePoints[i],
+                              width: 22,
+                              height: 22,
+                              child: Container(
+                                alignment: Alignment.center,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: const Color(0xCCFF6D00),
+                                  color: const Color(0xFFFFC107),
                                   border: Border.all(
-                                      color: Colors.white, width: 1),
+                                    color: Colors.white,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: Text(
+                                  '${i + 1}',
+                                  style: const TextStyle(
+                                    color: Colors.black,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    // 지점 마커: 같은 종류는 묶음(개수), 겹친 다른 종류는 부채꼴로 펼침.
+                    MarkerLayer(markers: clusterMarkers),
+                    // 사진 지도: 썸네일 묶음(확대할수록 펼쳐짐, 누르면 그 묶음 + 화면 안 사진 목록).
+                    if (_showPhotoMap)
+                      PhotoClusterLayer(
+                        items: photoShown,
+                        savePath: _savePath,
+                        onTap: (tapped, others) => showPhotoListSheet(
+                          context,
+                          tapped,
+                          _savePath,
+                          others: others,
+                        ),
+                      ),
+                    // 시간 표시: 겹치지 않은 단독 지점에만(묶음·펼침 지점은 시트/선택으로 확인)
+                    if (_showTimes)
+                      MarkerLayer(
+                        markers: [
+                          for (final p in labelPoints)
+                            Marker(
+                              point: LatLng(p.lat, p.lng),
+                              width: 220,
+                              height: 160,
+                              alignment: Alignment.center,
+                              // 단독은 마커 위(−26px). 펼친 마커는 그 부채꼴 '방향 바깥쪽'으로
+                              // 더 밀어(×2.5) 라벨끼리 마커처럼 벌어지게 한다(겹침 방지).
+                              child: Center(
+                                child: Transform.translate(
+                                  offset: p.offset == Offset.zero
+                                      ? const Offset(0, -26)
+                                      : p.offset * 2.5,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 3,
+                                      vertical: 1,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xCC000000),
+                                      borderRadius: BorderRadius.circular(3),
+                                    ),
+                                    child: Text(
+                                      p.text,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    if (_showTimes && fTrack.isNotEmpty)
+                      MarkerLayer(
+                        markers: [
+                          // 메모·조과 겹침 생략 + 라벨 솎기 + 왕복 겹침 세로 어긋트림.
+                          for (final e in _spacedTrackLabels(
+                            fTrack,
+                            fPoints,
+                            markerThreshold,
+                          ))
+                            Marker(
+                              point: LatLng(e.tp.lat, e.tp.lng),
+                              width: 60,
+                              height: 100,
+                              alignment: Alignment.center,
+                              // Align으로 Container가 내용 크기로 줄게 한 뒤 세로 이동
+                              // (Transform은 제약을 완화하지 않아 바로 쓰면 박스 전체로 커진다).
+                              child: Align(
+                                alignment: Alignment.center,
+                                child: Transform.translate(
+                                  // 포인트 위(-16) + 겹침 회피용 세로 어긋트림(yOff).
+                                  offset: Offset(0, -16 + e.yOff),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 3,
+                                      vertical: 1,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xCCFF6D00),
+                                      borderRadius: BorderRadius.circular(3),
+                                    ),
+                                    child: Text(
+                                      '${e.tp.timestamp.hour.toString().padLeft(2, '0')}'
+                                      ':${e.tp.timestamp.minute.toString().padLeft(2, '0')}',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    // 현재위치 역펄스: 바깥 원이 중심으로 붕괴 후 점이 번쩍(3초).
+                    // 따라가기 중 내 위치: 진행 방향 화살표(방향을 모르면 점).
+                    if (_followMode && _followPos != null)
+                      MarkerLayer(
+                        markers: [
+                          Marker(
+                            point: _followPos!,
+                            width: 76,
+                            height: 76,
+                            child: _buildFollowMarker(),
+                          ),
+                        ],
+                      ),
+                    if (_currentLocMarker != null)
+                      MarkerLayer(
+                        markers: [
+                          Marker(
+                            point: _currentLocMarker!,
+                            width: 96,
+                            height: 96,
+                            child: IgnorePointer(
+                              child: AnimatedBuilder(
+                                animation: _pulseCtrl,
+                                builder: (_, _) => CustomPaint(
+                                  painter: _PulsePainter(
+                                    _pulseCtrl.value,
+                                    const Color(0xFFFF6D00),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
+                        ],
+                      ),
+                    // 지도 출처 표기(베이스맵별). 우하단 작은 배지.
+                    RichAttributionWidget(
+                      alignment: AttributionAlignment.bottomLeft,
+                      showFlutterMapAttribution: false,
+                      attributions: [
+                        TextSourceAttribution(_baseMapAttribution()),
+                      ],
+                    ),
                   ],
                 ),
-              // 사용자가 '좌표 찍기'로 남긴 지점: 항상 눈에 띄는 체크 표시로 렌더.
-              // 연결선(폴리라인)보다 뒤에 두어 선이 체크 표시를 덮지 않게 한다.
-              if (markedCount > 0)
-                MarkerLayer(
-                  markers: [
-                    for (final p in fTrack)
-                      if (p.marked)
-                        Marker(
-                          point: LatLng(p.lat, p.lng),
-                          width: 30,
-                          height: 30,
+                // 조과 보기 패널: 조위 사인곡선 + 시간당 조과 막대. 제목줄을 잡고 드래그 이동.
+                if (_showCatchChart) _buildChartPanel(context),
+                // 선택된 마커 팝업
+                if (_selected != null)
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    // 이 Stack은 광고배너(=내비바 inset 예약) 위에 있으므로 여기서 inset을
+                    // 또 더하면 이중이 된다. 12만 띄운다.
+                    bottom: 12,
+                    child: _PointPopup(
+                      point: _selected!,
+                      savePath: _savePath,
+                      galleryItems: _dayMediaItems(),
+                      onClose: () => setState(() => _selected = null),
+                    ),
+                  ),
+                // 거리 측정 패널(측정 모드) — 총 거리 + [구간거리 표시][되돌리기][종료].
+                if (_measureMode)
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: 12,
+                    child: Material(
+                      elevation: 4,
+                      borderRadius: BorderRadius.circular(12),
+                      color: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest
+                          .withValues(alpha: 0.96),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 8, 8, 6),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.straighten,
+                                  size: 18,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                                const SizedBox(width: 6),
+                                const Text(
+                                  '거리 측정',
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                const Spacer(),
+                                Text(
+                                  _measurePoints.length < 2
+                                      ? '점 ${_measurePoints.length}개'
+                                      : '총 ${_fmtDistanceKm(_measureTotalKm(fTrack))}',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              children: [
+                                TextButton.icon(
+                                  onPressed: _measurePoints.length >= 2
+                                      ? () => setState(
+                                          () => _measureShowSeg =
+                                              !_measureShowSeg,
+                                        )
+                                      : null,
+                                  icon: Icon(
+                                    _measureShowSeg
+                                        ? Icons.visibility_off
+                                        : Icons.straighten,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    _measureShowSeg ? '구간 숨김' : '거리 표시',
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: _measurePoints.isNotEmpty
+                                      ? () => setState(_measureUndo)
+                                      : null,
+                                  icon: const Icon(Icons.undo, size: 16),
+                                  label: const Text('되돌리기'),
+                                ),
+                                const Spacer(),
+                                TextButton(
+                                  onPressed: () => setState(() {
+                                    _measureMode = false;
+                                    _measureClear();
+                                    _measureShowSeg = false;
+                                  }),
+                                  child: const Text('종료'),
+                                ),
+                              ],
+                            ),
+                            if (_measurePoints.length < 2)
+                              Text(
+                                '지도를 탭해 점을 찍으세요(경로 점은 자동 스냅)',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                              )
+                            else if (_measureSpeed(fTrack) case final s?)
+                              GestureDetector(
+                                onTap: _toggleSpeedUnit,
+                                child: Text(
+                                  '시간 ${_fmtDuration(s.elapsed)} · 평균 '
+                                  '${(_speedKnots ? s.kmh / 1.852 : s.kmh).toStringAsFixed(1)}'
+                                  ' ${_speedKnots ? 'kt' : 'km/h'}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
+                                  ),
+                                ),
+                              )
+                            else
+                              Text(
+                                '시작·끝을 경로 점에 맞추면 시간·속도도 표시돼요',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                // GPS 없음 안내 (메모 GPS + 트래킹 포인트 모두 없을 때만 표시)
+                if (_points.isEmpty &&
+                    _trackPoints.isEmpty &&
+                    !_dismissedNoGpsCard)
+                  Center(
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Card(
+                          margin: const EdgeInsets.all(24),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.location_off_outlined,
+                                      size: 22,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    const Text('GPS 정보가 있는 메모가 없습니다'),
+                                  ],
+                                ),
+                                TextButton(
+                                  onPressed: _pickDate,
+                                  child: const Text('다른 날짜 불러오기'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          top: 12,
+                          right: 12,
                           child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => _onTrackMarkerTap(p, fTrack),
-                            onLongPress: () => _confirmDeleteTrackPoint(p),
+                            onTap: () =>
+                                setState(() => _dismissedNoGpsCard = true),
                             child: Container(
-                              decoration: BoxDecoration(
+                              width: 24,
+                              height: 24,
+                              decoration: const BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: const Color(0xFF6A1B9A),
-                                border:
-                                    Border.all(color: Colors.white, width: 2),
-                                boxShadow: const [
-                                  BoxShadow(
-                                      blurRadius: 4, color: Color(0x66000000)),
+                                color: Color(0xFF9E9E9E),
+                              ),
+                              child: const Icon(
+                                Icons.close,
+                                size: 14,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                // 시간대 필터 바(상단): 하나의 RangeSlider로 시작·종료 시간 동시 설정.
+                // 사진 지도 기간 막대(첫 기록 달 ~ 이번 달)
+                if (_showPhotoMap)
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    right: 56,
+                    child: PhotoPeriodBar(
+                      all: _photoAll,
+                      range: _photoRange,
+                      onChanged: _setPhotoRange,
+                    ),
+                  ),
+                if (_showTimeFilter && dataRange != null && !_showPhotoMap)
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    right: 56,
+                    child: Material(
+                      elevation: 3,
+                      borderRadius: BorderRadius.circular(10),
+                      color: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest
+                          .withValues(alpha: 0.95),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
+                        child: () {
+                          final lo = dataRange.$1;
+                          final hi = dataRange.$2;
+                          final cur = _timeFilter ?? RangeValues(lo, hi);
+                          final start = cur.start.clamp(lo, hi);
+                          final end = cur.end.clamp(lo, hi);
+                          final divisions = (hi - lo).round().clamp(1, 1440);
+                          final cs = Theme.of(context).colorScheme;
+
+                          // 탭하면 시간 선택기(수동 입력)로 시각 지정하는 필드
+                          Widget field(
+                            String label,
+                            double val,
+                            bool isStart,
+                          ) => InkWell(
+                            onTap: () => _pickFilterTime(isStart, lo, hi),
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.fromLTRB(9, 5, 7, 5),
+                              decoration: BoxDecoration(
+                                color: cs.surface.withValues(alpha: 0.55),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: cs.outlineVariant),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '$label ',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  Text(
+                                    _minToHm(val),
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Icon(
+                                    Icons.edit,
+                                    size: 12,
+                                    color: cs.onSurfaceVariant,
+                                  ),
                                 ],
                               ),
-                              child: const Center(
-                                child: CheckMark(size: 20, strokeWidth: 3.0),
-                              ),
                             ),
-                          ),
-                        ),
-                  ],
-                ),
-              // 즐겨찾기 포인트: ⭐ 마커, 확대(줌 12 이상)하면 이름도 표시. 탭하면 정보·수정·삭제,
-              // 길게 눌러 끌면 위치 이동.
-              if (_showFavorites && _favorites.isNotEmpty)
-                MarkerLayer(
-                  markers: [
-                    for (var i = 0; i < _favorites.length; i++)
-                      if (!_hiddenFavCats.contains(_favorites[i].category))
-                      Marker(
-                        point: (i == _draggingFav && _dragLatLng != null)
-                            ? _dragLatLng!
-                            : LatLng(_favorites[i].lat, _favorites[i].lng),
-                        // 별(26)이 좌표 정중앙에 오도록 위 26 빈칸 + 별 + 아래 이름칸(26).
-                        width: 120,
-                        height: 78,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.deferToChild,
-                          onTap: () => _showFavoriteSheet(i),
-                          onLongPressStart: (_) => _onFavDragStart(i),
-                          onLongPressMoveUpdate: (d) =>
-                              _onPinDragUpdate(d.globalPosition),
-                          onLongPressEnd: (_) => _onFavDragEnd(i),
-                          child: Column(
+                          );
+
+                          return Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const SizedBox(height: 26),
-                              Container(
-                                width: 26,
-                                height: 26,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Color(_favData
-                                      .colorOf(_favorites[i].category)),
-                                  // 이동 중이면 빨간 굵은 테두리.
-                                  border: _draggingFav == i
-                                      ? Border.all(
-                                          color: const Color(0xFFD32F2F),
-                                          width: 3)
-                                      : Border.all(
-                                          color: Colors.white, width: 1.5),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                        blurRadius: 3,
-                                        color: Color(0x66000000)),
+                              Row(
+                                children: [
+                                  field('시작', start, true),
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                    ),
+                                    child: Text('~'),
+                                  ),
+                                  field('종료', end, false),
+                                  const Spacer(),
+                                  if (_timeFilter != null)
+                                    TextButton(
+                                      onPressed: () =>
+                                          setState(() => _timeFilter = null),
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                        ),
+                                        minimumSize: const Size(0, 30),
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      child: const Text(
+                                        '전체',
+                                        style: TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  GestureDetector(
+                                    onTap: () =>
+                                        setState(() => _showTimeFilter = false),
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(4),
+                                      child: Icon(Icons.close, size: 18),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              // 현재 필터 구간의 최초~최종 누적 이동거리.
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.straighten,
+                                      size: 13,
+                                      color: cs.primary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '이동거리 '
+                                      '${_fmtDistanceKm(_filteredTrackDistanceKm(start, end))}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: cs.primary,
+                                      ),
+                                    ),
                                   ],
                                 ),
-                                child: const Icon(Icons.star,
-                                    color: Colors.white, size: 16),
                               ),
-                              if (_zoom >= 12)
-                                Container(
-                                  margin: const EdgeInsets.only(top: 2),
-                                  constraints:
-                                      const BoxConstraints(maxHeight: 22),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 4, vertical: 1),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xCCFFFFFF),
-                                    borderRadius: BorderRadius.circular(4),
+                              // 아래 슬라이더(양쪽 핸들)로 드래그 조정 — 입력값과 동기화됨
+                              SizedBox(
+                                height: 30,
+                                child: RangeSlider(
+                                  min: lo,
+                                  max: hi,
+                                  divisions: divisions,
+                                  values: RangeValues(start, end),
+                                  labels: RangeLabels(
+                                    _minToHm(start),
+                                    _minToHm(end),
                                   ),
-                                  child: Text(
-                                    _favorites[i].name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        fontSize: 11,
-                                        color: Colors.black87,
-                                        fontWeight: FontWeight.w600),
-                                  ),
+                                  onChanged: (v) =>
+                                      setState(() => _timeFilter = v),
                                 ),
+                              ),
                             ],
-                          ),
-                        ),
+                          );
+                        }(),
                       ),
-                  ],
-                ),
-              // 자동 감지된 체류지점: 이동경로(route) 토글과 함께 노출. 탭하면 체류 시간 표시.
-              if (_showTrack && _stayPoints.isNotEmpty)
-                MarkerLayer(
-                  markers: [
-                    for (final p in _stayPoints)
-                      if (_timeFilter == null || _passMinute(p.start))
-                        Marker(
-                          point: LatLng(p.lat, p.lng),
-                          width: 34,
-                          height: 34,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => _showStayInfo(p),
-                            // 터치 영역(34)은 유지하고 보이는 아이콘만 2/3(23), 이동경로와 같은 색.
-                            child: Center(
-                              child: Container(
-                                width: 23,
-                                height: 23,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: const Color(0xFFFF6D00),
-                                  border: Border.all(
-                                      color: Colors.white, width: 1.5),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                        blurRadius: 3,
-                                        color: Color(0x66000000)),
-                                  ],
-                                ),
-                                child: const Center(
-                                  child: Icon(Icons.pause,
-                                      color: Colors.white, size: 12),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                  ],
-                ),
-              // ── 거리 측정 자: 연결선 + 번호 점 + (옵션) 구간거리 라벨 ──
-              if (_measurePoints.length >= 2)
-                PolylineLayer(polylines: [
-                  Polyline(
-                    points: _measurePathPoints(fTrack),
-                    color: const Color(0xFFFFC107),
-                    strokeWidth: 3,
+                    ),
                   ),
-                ]),
-              if (_measureShowSeg && _measurePoints.length >= 2)
-                MarkerLayer(markers: [
-                  for (int i = 0; i < _measurePoints.length - 1; i++)
-                    Marker(
-                      point: LatLng(
-                          (_measurePoints[i].latitude +
-                                  _measurePoints[i + 1].latitude) /
-                              2,
-                          (_measurePoints[i].longitude +
-                                  _measurePoints[i + 1].longitude) /
-                              2),
-                      width: 72,
-                      height: 20,
-                      child: Container(
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 4, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xCC6A1B9A),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          _fmtDistanceKm(_measureSegKm(fTrack, i)),
-                          style: const TextStyle(
-                              color: Colors.white, fontSize: 10),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    ),
-                ]),
-              if (_measurePoints.isNotEmpty)
-                MarkerLayer(markers: [
-                  for (int i = 0; i < _measurePoints.length; i++)
-                    Marker(
-                      point: _measurePoints[i],
-                      width: 22,
-                      height: 22,
-                      child: Container(
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: const Color(0xFFFFC107),
-                          border: Border.all(color: Colors.white, width: 2),
-                        ),
-                        child: Text('${i + 1}',
-                            style: const TextStyle(
-                                color: Colors.black,
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold)),
-                      ),
-                    ),
-                ]),
-              // 지점 마커: 같은 종류는 묶음(개수), 겹친 다른 종류는 부채꼴로 펼침.
-              MarkerLayer(markers: clusterMarkers),
-              // 사진 지도: 썸네일 묶음(확대할수록 펼쳐짐, 누르면 그 묶음 + 화면 안 사진 목록).
-              if (_showPhotoMap)
-                PhotoClusterLayer(
-                  items: photoShown,
-                  savePath: _savePath,
-                  onTap: (tapped, others) => showPhotoListSheet(
-                      context, tapped, _savePath,
-                      others: others),
-                ),
-              // 시간 표시: 겹치지 않은 단독 지점에만(묶음·펼침 지점은 시트/선택으로 확인)
-              if (_showTimes)
-                MarkerLayer(
-                  markers: [
-                    for (final p in labelPoints)
-                      Marker(
-                        point: LatLng(p.lat, p.lng),
-                        width: 220,
-                        height: 160,
-                        alignment: Alignment.center,
-                        // 단독은 마커 위(−26px). 펼친 마커는 그 부채꼴 '방향 바깥쪽'으로
-                        // 더 밀어(×2.5) 라벨끼리 마커처럼 벌어지게 한다(겹침 방지).
-                        child: Center(
-                          child: Transform.translate(
-                            offset: p.offset == Offset.zero
-                                ? const Offset(0, -26)
-                                : p.offset * 2.5,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 3, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: const Color(0xCC000000),
-                                borderRadius: BorderRadius.circular(3),
-                              ),
-                              child: Text(
-                                p.text,
-                                style: const TextStyle(
-                                    color: Colors.white, fontSize: 10),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              if (_showTimes && fTrack.isNotEmpty)
-                MarkerLayer(
-                  markers: [
-                    // 메모·조과 겹침 생략 + 라벨 솎기 + 왕복 겹침 세로 어긋트림.
-                    for (final e in _spacedTrackLabels(
-                        fTrack, fPoints, markerThreshold))
-                      Marker(
-                          point: LatLng(e.tp.lat, e.tp.lng),
-                          width: 60,
-                          height: 100,
-                          alignment: Alignment.center,
-                          // Align으로 Container가 내용 크기로 줄게 한 뒤 세로 이동
-                          // (Transform은 제약을 완화하지 않아 바로 쓰면 박스 전체로 커진다).
-                          child: Align(
-                            alignment: Alignment.center,
-                            child: Transform.translate(
-                              // 포인트 위(-16) + 겹침 회피용 세로 어긋트림(yOff).
-                              offset: Offset(0, -16 + e.yOff),
-                              child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 3, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: const Color(0xCCFF6D00),
-                                borderRadius: BorderRadius.circular(3),
-                              ),
-                              child: Text(
-                                '${e.tp.timestamp.hour.toString().padLeft(2, '0')}'
-                                ':${e.tp.timestamp.minute.toString().padLeft(2, '0')}',
-                                style: const TextStyle(
-                                    color: Colors.white, fontSize: 10),
-                              ),
-                            ),
-                            ),
-                          ),
-                        ),
-                  ],
-                ),
-              // 현재위치 역펄스: 바깥 원이 중심으로 붕괴 후 점이 번쩍(3초).
-              // 따라가기 중 내 위치: 진행 방향 화살표(방향을 모르면 점).
-              if (_followMode && _followPos != null)
-                MarkerLayer(
-                  markers: [
-                    Marker(
-                      point: _followPos!,
-                      width: 76,
-                      height: 76,
-                      child: _buildFollowMarker(),
-                    ),
-                  ],
-                ),
-              if (_currentLocMarker != null)
-                MarkerLayer(
-                  markers: [
-                    Marker(
-                      point: _currentLocMarker!,
-                      width: 96,
-                      height: 96,
-                      child: IgnorePointer(
-                        child: AnimatedBuilder(
-                          animation: _pulseCtrl,
-                          builder: (_, _) => CustomPaint(
-                            painter: _PulsePainter(
-                                _pulseCtrl.value, const Color(0xFFFF6D00)),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              // 지도 출처 표기(베이스맵별). 우하단 작은 배지.
-              RichAttributionWidget(
-                alignment: AttributionAlignment.bottomLeft,
-                showFlutterMapAttribution: false,
-                attributions: [
-                  TextSourceAttribution(_baseMapAttribution()),
-                ],
-              ),
-            ],
-          ),
-          // 조과 보기 패널: 조위 사인곡선 + 시간당 조과 막대. 제목줄을 잡고 드래그 이동.
-          if (_showCatchChart) _buildChartPanel(context),
-          // 선택된 마커 팝업
-          if (_selected != null)
-            Positioned(
-              left: 12,
-              right: 12,
-              // 이 Stack은 광고배너(=내비바 inset 예약) 위에 있으므로 여기서 inset을
-              // 또 더하면 이중이 된다. 12만 띄운다.
-              bottom: 12,
-              child: _PointPopup(
-                point: _selected!,
-                savePath: _savePath,
-                galleryItems: _dayMediaItems(),
-                onClose: () => setState(() => _selected = null),
-              ),
-            ),
-          // 거리 측정 패널(측정 모드) — 총 거리 + [구간거리 표시][되돌리기][종료].
-          if (_measureMode)
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 12,
-              child: Material(
-                elevation: 4,
-                borderRadius: BorderRadius.circular(12),
-                color: Theme.of(context)
-                    .colorScheme
-                    .surfaceContainerHighest
-                    .withValues(alpha: 0.96),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 8, 8, 6),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(children: [
-                        Icon(Icons.straighten,
-                            size: 18,
-                            color: Theme.of(context).colorScheme.primary),
-                        const SizedBox(width: 6),
-                        const Text('거리 측정',
-                            style: TextStyle(fontWeight: FontWeight.bold)),
-                        const Spacer(),
-                        Text(
-                          _measurePoints.length < 2
-                              ? '점 ${_measurePoints.length}개'
-                              : '총 ${_fmtDistanceKm(_measureTotalKm(fTrack))}',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 15,
-                              color: Theme.of(context).colorScheme.primary),
-                        ),
-                      ]),
-                      Row(children: [
-                        TextButton.icon(
-                          onPressed: _measurePoints.length >= 2
-                              ? () => setState(
-                                  () => _measureShowSeg = !_measureShowSeg)
-                              : null,
-                          icon: Icon(
-                              _measureShowSeg
-                                  ? Icons.visibility_off
-                                  : Icons.straighten,
-                              size: 16),
-                          label: Text(_measureShowSeg ? '구간 숨김' : '거리 표시'),
-                        ),
-                        TextButton.icon(
-                          onPressed: _measurePoints.isNotEmpty
-                              ? () => setState(_measureUndo)
-                              : null,
-                          icon: const Icon(Icons.undo, size: 16),
-                          label: const Text('되돌리기'),
-                        ),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () => setState(() {
-                            _measureMode = false;
-                            _measureClear();
-                            _measureShowSeg = false;
-                          }),
-                          child: const Text('종료'),
-                        ),
-                      ]),
-                      if (_measurePoints.length < 2)
-                        Text('지도를 탭해 점을 찍으세요(경로 점은 자동 스냅)',
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant))
-                      else if (_measureSpeed(fTrack) case final s?)
-                        GestureDetector(
-                          onTap: () =>
-                              setState(() => _speedKnots = !_speedKnots),
-                          child: Text(
-                            '시간 ${_fmtDuration(s.elapsed)} · 평균 '
-                            '${(_speedKnots ? s.kmh / 1.852 : s.kmh).toStringAsFixed(1)}'
-                            ' ${_speedKnots ? 'kt' : 'km/h'}',
-                            style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: Theme.of(context).colorScheme.primary),
-                          ),
-                        )
-                      else
-                        Text('시작·끝을 경로 점에 맞추면 시간·속도도 표시돼요',
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant)),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          // GPS 없음 안내 (메모 GPS + 트래킹 포인트 모두 없을 때만 표시)
-          if (_points.isEmpty && _trackPoints.isEmpty && !_dismissedNoGpsCard)
-            Center(
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Card(
-                    margin: const EdgeInsets.all(24),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                // 현재 속도(기본 오른쪽 아래, 끌어서 이동).
+                if (_speedoOn) _buildSpeedoPanel(context),
+                // 우측 세로 툴바. 가로는 화면 우측 가장자리에 고정(세이프에어리어 반영).
+                // 핸들을 끌면 세로 위치만 이동하고 저장·재사용. 미측정 첫 프레임은 화면 크기로 근사.
+                Positioned(
+                  right: 4 + MediaQuery.of(context).padding.right,
+                  top: (_toolTop ?? (8 + MediaQuery.of(context).padding.top))
+                      .clamp(0.0, _stackSize(context).height - 40),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Material(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest
+                          .withValues(alpha: 0.92),
+                      elevation: 2,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.location_off_outlined, size: 22),
-                              const SizedBox(width: 8),
-                              const Text('GPS 정보가 있는 메모가 없습니다'),
+                          // 드래그 핸들: 탭하면 버튼바 접기/펼치기, 끌면 위/아래로 이동(위치 저장).
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => setState(
+                              () => _toolbarCollapsed = !_toolbarCollapsed,
+                            ),
+                            onPanUpdate: (d) {
+                              final ts = _stackSize(context);
+                              final curTop =
+                                  _toolTop ??
+                                  (8 + MediaQuery.of(context).padding.top);
+                              setState(() {
+                                _toolTop = (curTop + d.delta.dy).clamp(
+                                  0.0,
+                                  ts.height - 40,
+                                );
+                              });
+                            },
+                            onPanEnd: (_) => _savePanelPositions(),
+                            child: SizedBox(
+                              width: _toolW,
+                              height: 22,
+                              child: Icon(
+                                Icons.drag_indicator,
+                                size: 16,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant
+                                    .withValues(alpha: 0.7),
+                              ),
+                            ),
+                          ),
+                          if (!_toolbarCollapsed) ...[
+                            const Divider(
+                              height: 1,
+                              thickness: 1,
+                              indent: 6,
+                              endIndent: 6,
+                            ),
+                            // 출퇴근 알림: 설정 마스터 토글이 켜진 경우에만 노출, 추적 켜고/끄기
+                            if (commuteEnabled) ...[
+                              _toolBtn(
+                                commuteActive
+                                    ? Icons.notifications_active
+                                    : Icons.notifications_off_outlined,
+                                commuteActive
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Theme.of(context).colorScheme.onSurface
+                                          .withValues(alpha: 0.4),
+                                () {
+                                  final next = !commuteActive;
+                                  ref
+                                      .read(settingsProvider.notifier)
+                                      .updateCommuteActive(next);
+                                  _showToastMessage(
+                                    next ? '출퇴근 알림 켜짐' : '출퇴근 알림 꺼짐',
+                                  );
+                                },
+                              ),
+                              _divider(),
                             ],
-                          ),
-                          TextButton(
-                            onPressed: _pickDate,
-                            child: const Text('다른 날짜 불러오기'),
-                          ),
+                            // 현재 위치: 한 번 = 이동, 한 번 더 = 따라가기(+속도), 따라가기 중 = 해제
+                            _toolBtn(
+                              _followMode
+                                  ? Icons.navigation
+                                  : Icons.my_location,
+                              _followMode
+                                  ? Theme.of(context).colorScheme.primary
+                                  : null,
+                              _onLocateButton,
+                            ),
+                            _divider(),
+                            // (지도 종류는 상단 바로 옮김)
+                            // ── 마커 표시(종류별 켜기) ─────────────────
+                            _toolBtn(
+                              onLongPress: _openFavCategorySheet,
+                              _showFavorites ? Icons.star : Icons.star_border,
+                              _favorites.isNotEmpty
+                                  ? (_showFavorites
+                                        ? const Color(0xFFFFB300)
+                                        : null)
+                                  : Theme.of(context).colorScheme.onSurface
+                                        .withValues(alpha: 0.3),
+                              _favorites.isNotEmpty
+                                  ? () {
+                                      setState(
+                                        () => _showFavorites = !_showFavorites,
+                                      );
+                                      // 켤 때: 모든 즐겨찾기가 한 화면에 보이게.
+                                      if (_showFavorites) _fitFavorites();
+                                      _showToastMessage(
+                                        _showFavorites ? '즐겨찾기 표시' : '즐겨찾기 숨김',
+                                      );
+                                    }
+                                  : () => _showToastMessage(
+                                      '지도를 길게 눌러 즐겨찾기를 추가하세요',
+                                    ),
+                            ),
+                            _toolBtn(
+                              _showMemoPoints
+                                  ? Icons.sticky_note_2
+                                  : Icons.sticky_note_2_outlined,
+                              _points.any((p) => p.isMemo && !p.isCatch)
+                                  ? (_showMemoPoints
+                                        ? Theme.of(context).colorScheme.primary
+                                        : null)
+                                  : Theme.of(context).colorScheme.onSurface
+                                        .withValues(alpha: 0.3),
+                              _points.any((p) => p.isMemo && !p.isCatch)
+                                  ? () {
+                                      setState(
+                                        () =>
+                                            _showMemoPoints = !_showMemoPoints,
+                                      );
+                                      _showToastMessage(
+                                        _showMemoPoints
+                                            ? '메모 지점 표시'
+                                            : '메모 지점 숨김',
+                                      );
+                                    }
+                                  : () => _showToastMessage('메모 지점이 없습니다'),
+                            ),
+                            if (showTrackingButton)
+                              _toolBtn(
+                                Icons.route, // 이동경로 점 표시(선은 '연결'로 그림)
+                                _trackPoints.isNotEmpty
+                                    ? (_showTrack
+                                          ? Theme.of(
+                                              context,
+                                            ).colorScheme.primary
+                                          : null)
+                                    : Theme.of(context).colorScheme.onSurface
+                                          .withValues(alpha: 0.3),
+                                _trackPoints.isNotEmpty
+                                    ? () {
+                                        final nowOn = !_showTrack;
+                                        setState(() => _showTrack = nowOn);
+                                        _showToastMessage(
+                                          nowOn ? '이동 경로 표시중' : '이동 경로 숨김',
+                                        );
+                                      }
+                                    : () => _showToastMessage('이동 경로 기록이 없습니다'),
+                              ),
+                            // 사진 지도(모든 메모의 사진·영상, 기간 선택)
+                            _toolBtn(
+                              _showPhotoMap
+                                  ? Icons.photo_library
+                                  : Icons.photo_library_outlined,
+                              _showPhotoMap
+                                  ? Theme.of(context).colorScheme.primary
+                                  : null,
+                              _togglePhotoMap,
+                            ),
+                            _divider(),
+                            // ── 연결(보이는 마커를 시간순 한 줄로) + 거리 ──
+                            _toolBtn(
+                              _showLines
+                                  ? Icons.timeline
+                                  : Icons.timeline_outlined,
+                              lineNodeCount >= 2
+                                  ? (_showLines
+                                        ? Theme.of(context).colorScheme.primary
+                                        : null)
+                                  : Theme.of(context).colorScheme.onSurface
+                                        .withValues(alpha: 0.3),
+                              lineNodeCount >= 2
+                                  ? () {
+                                      setState(() => _showLines = !_showLines);
+                                      _showToastMessage(
+                                        _showLines ? '마커 연결 켜짐' : '마커 연결 꺼짐',
+                                      );
+                                    }
+                                  : () => _showToastMessage(
+                                      '연결할 마커가 2개 이상 필요합니다',
+                                    ),
+                            ),
+                            // 거리 측정(자) 모드 토글. 지도를 탭해 점을 찍으면 구간·총 거리 계산.
+                            _toolBtn(
+                              Icons.straighten,
+                              _measureMode
+                                  ? Theme.of(context).colorScheme.primary
+                                  : null,
+                              () => setState(() {
+                                _measureMode = !_measureMode;
+                                _selected = null;
+                                _measureClear();
+                                _measureShowSeg = false;
+                                _showToastMessage(
+                                  _measureMode
+                                      ? '거리 측정: 지도를 탭해 점을 찍으세요'
+                                      : '거리 측정 종료',
+                                );
+                              }),
+                            ),
+                            _divider(),
+                            // ── 오버레이(그래프·필터·시간) ─────────────
+                            // 그래프 = 조과 마커 토글 겸용. 활성 표시는 '마커 표시' 기준이라
+                            // 패널 ×로 닫아도(_showCatchChart=false) 마커가 켜져 있으면 활성 유지.
+                            // 패널을 다시 보려면 버튼을 2번(끄기→켜기) 누르면 된다.
+                            _toolBtn(
+                              Icons.bar_chart, // 조위+시간당 조과 그래프 패널 + 조과 마커
+                              // 조과가 없어도 물때·조위는 볼 수 있어야 하므로 항상 활성.
+                              _showCatchPoints
+                                  ? Theme.of(context).colorScheme.primary
+                                  : null,
+                              () {
+                                final opening = !_showCatchPoints;
+                                setState(() {
+                                  _showCatchPoints = opening; // 조과 마커
+                                  _showCatchChart = opening; // 그래프 패널
+                                  _hiddenCatchSpecies = {}; // 켤/끌 때 숨김 초기화
+                                });
+                                // 열 때 물때가 없으면 자동 수집해 곡선을 채운다.
+                                // (조과가 없어도 조위 곡선은 표시된다.)
+                                if (opening) _ensureDayTides();
+                              },
+                            ),
+                            _toolBtn(
+                              Icons.filter_alt,
+                              dataRange != null
+                                  ? (_showTimeFilter || _timeFilter != null
+                                        ? Theme.of(context).colorScheme.primary
+                                        : null)
+                                  : Theme.of(context).colorScheme.onSurface
+                                        .withValues(alpha: 0.3),
+                              dataRange != null
+                                  ? () => setState(
+                                      () => _showTimeFilter = !_showTimeFilter,
+                                    )
+                                  : () => _showToastMessage('필터할 시간 정보가 없습니다'),
+                            ),
+                            _toolBtn(
+                              Icons.schedule,
+                              (placed.isNotEmpty || _trackPoints.isNotEmpty)
+                                  ? (_showTimes
+                                        ? Theme.of(context).colorScheme.primary
+                                        : null)
+                                  : Theme.of(context).colorScheme.onSurface
+                                        .withValues(alpha: 0.3),
+                              (placed.isNotEmpty || _trackPoints.isNotEmpty)
+                                  ? () {
+                                      setState(() => _showTimes = !_showTimes);
+                                      _showToastMessage(
+                                        _showTimes ? '시간 표시 켜짐' : '시간 표시 꺼짐',
+                                      );
+                                    }
+                                  : () => _showToastMessage('표시할 위치 정보가 없습니다'),
+                            ),
+                          ], // if (!_toolbarCollapsed)
                         ],
                       ),
                     ),
                   ),
-                  Positioned(
-                    top: 12,
-                    right: 12,
-                    child: GestureDetector(
-                      onTap: () => setState(() => _dismissedNoGpsCard = true),
-                      child: Container(
-                        width: 24,
-                        height: 24,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Color(0xFF9E9E9E),
-                        ),
-                        child: const Icon(Icons.close, size: 14, color: Colors.white),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          // 시간대 필터 바(상단): 하나의 RangeSlider로 시작·종료 시간 동시 설정.
-          // 사진 지도 기간 막대(첫 기록 달 ~ 이번 달)
-          if (_showPhotoMap)
-            Positioned(
-              top: 8,
-              left: 8,
-              right: 56,
-              child: PhotoPeriodBar(
-                all: _photoAll,
-                range: _photoRange,
-                onChanged: _setPhotoRange,
-              ),
-            ),
-          if (_showTimeFilter && dataRange != null && !_showPhotoMap)
-            Positioned(
-              top: 8,
-              left: 8,
-              right: 56,
-              child: Material(
-                elevation: 3,
-                borderRadius: BorderRadius.circular(10),
-                color: Theme.of(context)
-                    .colorScheme
-                    .surfaceContainerHighest
-                    .withValues(alpha: 0.95),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
-                  child: () {
-                    final lo = dataRange.$1;
-                    final hi = dataRange.$2;
-                    final cur = _timeFilter ?? RangeValues(lo, hi);
-                    final start = cur.start.clamp(lo, hi);
-                    final end = cur.end.clamp(lo, hi);
-                    final divisions = (hi - lo).round().clamp(1, 1440);
-                    final cs = Theme.of(context).colorScheme;
-
-                    // 탭하면 시간 선택기(수동 입력)로 시각 지정하는 필드
-                    Widget field(String label, double val, bool isStart) =>
-                        InkWell(
-                          onTap: () => _pickFilterTime(isStart, lo, hi),
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(9, 5, 7, 5),
-                            decoration: BoxDecoration(
-                              color: cs.surface.withValues(alpha: 0.55),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: cs.outlineVariant),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text('$label ',
-                                    style: TextStyle(
-                                        fontSize: 11,
-                                        color: cs.onSurfaceVariant)),
-                                Text(_minToHm(val),
-                                    style: const TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700)),
-                                const SizedBox(width: 3),
-                                Icon(Icons.edit,
-                                    size: 12, color: cs.onSurfaceVariant),
-                              ],
-                            ),
-                          ),
-                        );
-
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          children: [
-                            field('시작', start, true),
-                            const Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 5),
-                              child: Text('~'),
-                            ),
-                            field('종료', end, false),
-                            const Spacer(),
-                            if (_timeFilter != null)
-                              TextButton(
-                                onPressed: () =>
-                                    setState(() => _timeFilter = null),
-                                style: TextButton.styleFrom(
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 6),
-                                  minimumSize: const Size(0, 30),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                child: const Text('전체',
-                                    style: TextStyle(fontSize: 12)),
-                              ),
-                            GestureDetector(
-                              onTap: () =>
-                                  setState(() => _showTimeFilter = false),
-                              child: const Padding(
-                                padding: EdgeInsets.all(4),
-                                child: Icon(Icons.close, size: 18),
-                              ),
-                            ),
-                          ],
-                        ),
-                        // 현재 필터 구간의 최초~최종 누적 이동거리.
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.straighten,
-                                  size: 13, color: cs.primary),
-                              const SizedBox(width: 4),
-                              Text(
-                                '이동거리 '
-                                '${_fmtDistanceKm(_filteredTrackDistanceKm(start, end))}',
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: cs.primary),
-                              ),
-                            ],
-                          ),
-                        ),
-                        // 아래 슬라이더(양쪽 핸들)로 드래그 조정 — 입력값과 동기화됨
-                        SizedBox(
-                          height: 30,
-                          child: RangeSlider(
-                            min: lo,
-                            max: hi,
-                            divisions: divisions,
-                            values: RangeValues(start, end),
-                            labels: RangeLabels(
-                                _minToHm(start), _minToHm(end)),
-                            onChanged: (v) =>
-                                setState(() => _timeFilter = v),
-                          ),
-                        ),
-                      ],
-                    );
-                  }(),
                 ),
-              ),
+              ],
             ),
-          // 현재 속도(기본 오른쪽 아래, 끌어서 이동).
-          if (_speedoOn) _buildSpeedoPanel(context),
-          // 우측 세로 툴바. 가로는 화면 우측 가장자리에 고정(세이프에어리어 반영).
-          // 핸들을 끌면 세로 위치만 이동하고 저장·재사용. 미측정 첫 프레임은 화면 크기로 근사.
-          Positioned(
-            right: 4 + MediaQuery.of(context).padding.right,
-            top: (_toolTop ?? (8 + MediaQuery.of(context).padding.top))
-                .clamp(0.0, _stackSize(context).height - 40),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Material(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest
-                    .withValues(alpha: 0.92),
-                elevation: 2,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // 드래그 핸들: 탭하면 버튼바 접기/펼치기, 끌면 위/아래로 이동(위치 저장).
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => setState(
-                          () => _toolbarCollapsed = !_toolbarCollapsed),
-                      onPanUpdate: (d) {
-                        final ts = _stackSize(context);
-                        final curTop = _toolTop ??
-                            (8 + MediaQuery.of(context).padding.top);
-                        setState(() {
-                          _toolTop = (curTop + d.delta.dy)
-                              .clamp(0.0, ts.height - 40);
-                        });
-                      },
-                      onPanEnd: (_) => _savePanelPositions(),
-                      child: SizedBox(
-                        width: _toolW,
-                        height: 22,
-                        child: Icon(Icons.drag_indicator,
-                            size: 16,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant
-                                .withValues(alpha: 0.7)),
-                      ),
-                    ),
-                    if (!_toolbarCollapsed) ...[
-                    const Divider(
-                        height: 1, thickness: 1, indent: 6, endIndent: 6),
-                    // 출퇴근 알림: 설정 마스터 토글이 켜진 경우에만 노출, 추적 켜고/끄기
-                    if (commuteEnabled) ...[
-                      _toolBtn(
-                        commuteActive
-                            ? Icons.notifications_active
-                            : Icons.notifications_off_outlined,
-                        commuteActive
-                            ? Theme.of(context).colorScheme.primary
-                            : Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: 0.4),
-                        () {
-                          final next = !commuteActive;
-                          ref
-                              .read(settingsProvider.notifier)
-                              .updateCommuteActive(next);
-                          _showToastMessage(next ? '출퇴근 알림 켜짐' : '출퇴근 알림 꺼짐');
-                        },
-                      ),
-                      _divider(),
-                    ],
-                    // 현재 위치: 한 번 = 이동, 한 번 더 = 따라가기(+속도), 따라가기 중 = 해제
-                    _toolBtn(
-                      _followMode ? Icons.navigation : Icons.my_location,
-                      _followMode ? Theme.of(context).colorScheme.primary : null,
-                      _onLocateButton,
-                    ),
-                    _divider(),
-                    // (지도 종류는 상단 바로 옮김)
-                    // ── 마커 표시(종류별 켜기) ─────────────────
-                    _toolBtn(
-                      onLongPress: _openFavCategorySheet,
-                      _showFavorites ? Icons.star : Icons.star_border,
-                      _favorites.isNotEmpty
-                          ? (_showFavorites ? const Color(0xFFFFB300) : null)
-                          : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
-                      _favorites.isNotEmpty
-                          ? () {
-                              setState(() => _showFavorites = !_showFavorites);
-                              // 켤 때: 모든 즐겨찾기가 한 화면에 보이게.
-                              if (_showFavorites) _fitFavorites();
-                              _showToastMessage(
-                                  _showFavorites ? '즐겨찾기 표시' : '즐겨찾기 숨김');
-                            }
-                          : () => _showToastMessage('지도를 길게 눌러 즐겨찾기를 추가하세요'),
-                    ),
-                    _toolBtn(
-                      _showMemoPoints
-                          ? Icons.sticky_note_2
-                          : Icons.sticky_note_2_outlined,
-                      _points.any((p) => p.isMemo && !p.isCatch)
-                          ? (_showMemoPoints
-                              ? Theme.of(context).colorScheme.primary
-                              : null)
-                          : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
-                      _points.any((p) => p.isMemo && !p.isCatch)
-                          ? () {
-                              setState(() => _showMemoPoints = !_showMemoPoints);
-                              _showToastMessage(
-                                  _showMemoPoints ? '메모 지점 표시' : '메모 지점 숨김');
-                            }
-                          : () => _showToastMessage('메모 지점이 없습니다'),
-                    ),
-                    if (showTrackingButton)
-                      _toolBtn(
-                        Icons.route, // 이동경로 점 표시(선은 '연결'로 그림)
-                        _trackPoints.isNotEmpty
-                            ? (_showTrack
-                                ? Theme.of(context).colorScheme.primary
-                                : null)
-                            : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
-                        _trackPoints.isNotEmpty
-                            ? () {
-                                final nowOn = !_showTrack;
-                                setState(() => _showTrack = nowOn);
-                                _showToastMessage(nowOn ? '이동 경로 표시중' : '이동 경로 숨김');
-                              }
-                            : () => _showToastMessage('이동 경로 기록이 없습니다'),
-                      ),
-                    // 사진 지도(모든 메모의 사진·영상, 기간 선택)
-                    _toolBtn(
-                      _showPhotoMap
-                          ? Icons.photo_library
-                          : Icons.photo_library_outlined,
-                      _showPhotoMap
-                          ? Theme.of(context).colorScheme.primary
-                          : null,
-                      _togglePhotoMap,
-                    ),
-                    _divider(),
-                    // ── 연결(보이는 마커를 시간순 한 줄로) + 거리 ──
-                    _toolBtn(
-                      _showLines ? Icons.timeline : Icons.timeline_outlined,
-                      lineNodeCount >= 2
-                          ? (_showLines
-                              ? Theme.of(context).colorScheme.primary
-                              : null)
-                          : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
-                      lineNodeCount >= 2
-                          ? () {
-                              setState(() => _showLines = !_showLines);
-                              _showToastMessage(
-                                  _showLines ? '마커 연결 켜짐' : '마커 연결 꺼짐');
-                            }
-                          : () => _showToastMessage('연결할 마커가 2개 이상 필요합니다'),
-                    ),
-                    // 거리 측정(자) 모드 토글. 지도를 탭해 점을 찍으면 구간·총 거리 계산.
-                    _toolBtn(
-                      Icons.straighten,
-                      _measureMode
-                          ? Theme.of(context).colorScheme.primary
-                          : null,
-                      () => setState(() {
-                        _measureMode = !_measureMode;
-                        _selected = null;
-                        _measureClear();
-                        _measureShowSeg = false;
-                        _showToastMessage(_measureMode
-                            ? '거리 측정: 지도를 탭해 점을 찍으세요'
-                            : '거리 측정 종료');
-                      }),
-                    ),
-                    _divider(),
-                    // ── 오버레이(그래프·필터·시간) ─────────────
-                    // 그래프 = 조과 마커 토글 겸용. 활성 표시는 '마커 표시' 기준이라
-                    // 패널 ×로 닫아도(_showCatchChart=false) 마커가 켜져 있으면 활성 유지.
-                    // 패널을 다시 보려면 버튼을 2번(끄기→켜기) 누르면 된다.
-                    _toolBtn(
-                      Icons.bar_chart, // 조위+시간당 조과 그래프 패널 + 조과 마커
-                      // 조과가 없어도 물때·조위는 볼 수 있어야 하므로 항상 활성.
-                      _showCatchPoints
-                          ? Theme.of(context).colorScheme.primary
-                          : null,
-                      () {
-                        final opening = !_showCatchPoints;
-                        setState(() {
-                          _showCatchPoints = opening; // 조과 마커
-                          _showCatchChart = opening; // 그래프 패널
-                          _hiddenCatchSpecies = {}; // 켤/끌 때 숨김 초기화
-                        });
-                        // 열 때 물때가 없으면 자동 수집해 곡선을 채운다.
-                        // (조과가 없어도 조위 곡선은 표시된다.)
-                        if (opening) _ensureDayTides();
-                      },
-                    ),
-                    _toolBtn(
-                      Icons.filter_alt,
-                      dataRange != null
-                          ? (_showTimeFilter || _timeFilter != null
-                              ? Theme.of(context).colorScheme.primary
-                              : null)
-                          : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
-                      dataRange != null
-                          ? () => setState(() => _showTimeFilter = !_showTimeFilter)
-                          : () => _showToastMessage('필터할 시간 정보가 없습니다'),
-                    ),
-                    _toolBtn(
-                      Icons.schedule,
-                      (placed.isNotEmpty || _trackPoints.isNotEmpty)
-                          ? (_showTimes
-                              ? Theme.of(context).colorScheme.primary
-                              : null)
-                          : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
-                      (placed.isNotEmpty || _trackPoints.isNotEmpty)
-                          ? () {
-                              setState(() => _showTimes = !_showTimes);
-                              _showToastMessage(
-                                  _showTimes ? '시간 표시 켜짐' : '시간 표시 꺼짐');
-                            }
-                          : () => _showToastMessage('표시할 위치 정보가 없습니다'),
-                    ),
-                    ], // if (!_toolbarCollapsed)
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
           ),
           const AdBannerSlot(AdPlacement.map),
         ],
@@ -3492,10 +3857,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   List<Widget> _baseMapLayers() {
     switch (_baseMap) {
       case 1: // 위성 + 한글 라벨
-        return [
-          _satelliteBase(),
-          if (_hasVworld) _vworldHybridLayer(),
-        ];
+        return [_satelliteBase(), if (_hasVworld) _vworldHybridLayer()];
       case 2: // 해양·수심
         // 위성 베이스 위에 Esri Ocean 수심을 올린다. Esri Ocean은 데이터가 없는
         // 곳에 'Map data not yet available' placeholder 타일을 내보내므로,
@@ -3525,11 +3887,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   /// VWorld Hybrid: 한글 지명·섬 이름·항로 라벨만 담긴 투명 오버레이.
   TileLayer _vworldHybridLayer() => TileLayer(
-        urlTemplate:
-            'https://api.vworld.kr/req/wmts/1.0.0/$kVworldKey/Hybrid/{z}/{y}/{x}.png',
-        userAgentPackageName: 'com.sgchoisg.nakkda',
-        maxNativeZoom: 19,
-      );
+    urlTemplate:
+        'https://api.vworld.kr/req/wmts/1.0.0/$kVworldKey/Hybrid/{z}/{y}/{x}.png',
+    userAgentPackageName: 'com.sgchoisg.nakkda',
+    maxNativeZoom: 19,
+  );
 
   String _baseMapAttribution() {
     switch (_baseMap) {
@@ -3544,8 +3906,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
   }
 
-  Widget _toolBtn(IconData icon, Color? color, VoidCallback? onPressed,
-      {VoidCallback? onLongPress}) {
+  Widget _toolBtn(
+    IconData icon,
+    Color? color,
+    VoidCallback? onPressed, {
+    VoidCallback? onLongPress,
+  }) {
     final btn = SizedBox(
       width: 40,
       height: 36, // 버튼 세로 간격 10% 축소(40→36)
@@ -3592,21 +3958,29 @@ class _MapScreenState extends ConsumerState<MapScreen>
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onPanUpdate: (d) => setState(() {
-                  _chartLeft =
-                      (left + d.delta.dx).clamp(0.0, ts.width - panelW);
+                  _chartLeft = (left + d.delta.dx).clamp(
+                    0.0,
+                    ts.width - panelW,
+                  );
                   _chartBottom = (bottom - d.delta.dy).clamp(0.0, maxBottom);
                 }),
                 onPanEnd: (_) => _savePanelPositions(),
                 child: Row(
                   children: [
-                    Icon(Icons.drag_indicator,
-                        size: 16, color: cs.onSurfaceVariant.withValues(alpha: 0.7)),
+                    Icon(
+                      Icons.drag_indicator,
+                      size: 16,
+                      color: cs.onSurfaceVariant.withValues(alpha: 0.7),
+                    ),
                     const SizedBox(width: 2),
-                    Text('조위 · 시간당 조과',
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: cs.onSurfaceVariant)),
+                    Text(
+                      '조위 · 시간당 조과',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
                     const Spacer(),
                     GestureDetector(
                       onTap: () => setState(() => _showCatchChart = false),
@@ -3622,8 +3996,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 tides: _dayTides,
                 catchesBySpecies: _catchBySpecies,
                 counterColors: _counterColors,
-                onHiddenChanged: (h) =>
-                    setState(() => _hiddenCatchSpecies = h),
+                onHiddenChanged: (h) => setState(() => _hiddenCatchSpecies = h),
               ),
             ],
           ),
@@ -3657,12 +4030,13 @@ class _DirectionArrowPainter extends CustomPainter {
       ..close();
     canvas.drawPath(path, Paint()..color = Colors.white);
     canvas.drawPath(
-        path,
-        Paint()
-          ..color = const Color(0x66000000)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.6
-          ..strokeJoin = StrokeJoin.round);
+      path,
+      Paint()
+        ..color = const Color(0x66000000)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.6
+        ..strokeJoin = StrokeJoin.round,
+    );
   }
 
   @override
@@ -3677,8 +4051,7 @@ class _TopViewPainter extends CustomPainter {
   const _TopViewPainter(this.kind);
   final int kind;
 
-  static ui.Path _poly(List<Offset> pts) =>
-      ui.Path()..addPolygon(pts, true);
+  static ui.Path _poly(List<Offset> pts) => ui.Path()..addPolygon(pts, true);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -3695,80 +4068,121 @@ class _TopViewPainter extends CustomPainter {
     switch (kind) {
       case 1: // 배: 뾰족한 뱃머리 + 갑판 + 흰 선실(앞창) + 선외기
         final hull = _poly(const [
-          Offset(12, 0.5), Offset(16, 4), Offset(18.3, 9), Offset(18.6, 15),
-          Offset(17.8, 22.5), Offset(6.2, 22.5), Offset(5.4, 15),
-          Offset(5.7, 9), Offset(8, 4),
+          Offset(12, 0.5),
+          Offset(16, 4),
+          Offset(18.3, 9),
+          Offset(18.6, 15),
+          Offset(17.8, 22.5),
+          Offset(6.2, 22.5),
+          Offset(5.4, 15),
+          Offset(5.7, 9),
+          Offset(8, 4),
         ]);
         canvas.drawShadow(hull, Colors.black, 1.5, false);
         canvas.drawPath(hull, blue);
         canvas.drawPath(hull, outline);
         canvas.drawPath(
-            _poly(const [
-              Offset(12, 3), Offset(15, 6), Offset(16.6, 10), Offset(16.8, 15),
-              Offset(16.2, 21), Offset(7.8, 21), Offset(7.2, 15),
-              Offset(7.4, 10), Offset(9, 6),
-            ]),
-            Paint()..color = const Color(0xFFBBDEFB));
+          _poly(const [
+            Offset(12, 3),
+            Offset(15, 6),
+            Offset(16.6, 10),
+            Offset(16.8, 15),
+            Offset(16.2, 21),
+            Offset(7.8, 21),
+            Offset(7.2, 15),
+            Offset(7.4, 10),
+            Offset(9, 6),
+          ]),
+          Paint()..color = const Color(0xFFBBDEFB),
+        );
         canvas.drawRRect(
-            RRect.fromLTRBR(8.6, 10, 15.4, 16.5, const Radius.circular(1)),
-            white);
-        canvas.drawRect(const Rect.fromLTRB(9.4, 10.8, 14.6, 12.2),
-            Paint()..color = const Color(0xFF0D47A1));
+          RRect.fromLTRBR(8.6, 10, 15.4, 16.5, const Radius.circular(1)),
+          white,
+        );
+        canvas.drawRect(
+          const Rect.fromLTRB(9.4, 10.8, 14.6, 12.2),
+          Paint()..color = const Color(0xFF0D47A1),
+        );
         canvas.drawRRect(
-            RRect.fromLTRBR(10.5, 22.3, 13.5, 24, const Radius.circular(0.5)),
-            Paint()..color = const Color(0xFF3C3C3C));
+          RRect.fromLTRBR(10.5, 22.3, 13.5, 24, const Radius.circular(0.5)),
+          Paint()..color = const Color(0xFF3C3C3C),
+        );
       case 2: // 자동차: 바퀴 + 차체 + 앞유리·지붕·뒷유리 + 사이드미러 + 전조등
         final tire = Paint()..color = const Color(0xFF282828);
         for (final o in const [
-          Offset(4.2, 5), Offset(17.6, 5), Offset(4.2, 16.5), Offset(17.6, 16.5)
+          Offset(4.2, 5),
+          Offset(17.6, 5),
+          Offset(4.2, 16.5),
+          Offset(17.6, 16.5),
         ]) {
           canvas.drawRRect(
-              RRect.fromLTRBR(o.dx, o.dy, o.dx + 2.2, o.dy + 4,
-                  const Radius.circular(0.8)),
-              tire);
+            RRect.fromLTRBR(
+              o.dx,
+              o.dy,
+              o.dx + 2.2,
+              o.dy + 4,
+              const Radius.circular(0.8),
+            ),
+            tire,
+          );
         }
-        final body = RRect.fromLTRBR(5.5, 1, 18.5, 23, const Radius.circular(4));
+        final body = RRect.fromLTRBR(
+          5.5,
+          1,
+          18.5,
+          23,
+          const Radius.circular(4),
+        );
         canvas.drawShadow(ui.Path()..addRRect(body), Colors.black, 1.5, false);
         canvas.drawRRect(body, blue);
         canvas.drawRRect(body, outline);
         canvas.drawPath(
-            _poly(const [
-              Offset(7, 8), Offset(17, 8), Offset(15.8, 11), Offset(8.2, 11)
-            ]),
-            glass);
+          _poly(const [
+            Offset(7, 8),
+            Offset(17, 8),
+            Offset(15.8, 11),
+            Offset(8.2, 11),
+          ]),
+          glass,
+        );
         canvas.drawPath(
-            _poly(const [
-              Offset(8.2, 17.4), Offset(15.8, 17.4), Offset(16.6, 19.6),
-              Offset(7.4, 19.6)
-            ]),
-            glass);
+          _poly(const [
+            Offset(8.2, 17.4),
+            Offset(15.8, 17.4),
+            Offset(16.6, 19.6),
+            Offset(7.4, 19.6),
+          ]),
+          glass,
+        );
         canvas.drawPath(
-            _poly(const [Offset(5.6, 9), Offset(3.8, 9.6), Offset(5.6, 10.6)]),
-            white);
+          _poly(const [Offset(5.6, 9), Offset(3.8, 9.6), Offset(5.6, 10.6)]),
+          white,
+        );
         canvas.drawPath(
-            _poly(const [
-              Offset(18.4, 9), Offset(20.2, 9.6), Offset(18.4, 10.6)
-            ]),
-            white);
+          _poly(const [Offset(18.4, 9), Offset(20.2, 9.6), Offset(18.4, 10.6)]),
+          white,
+        );
         final lamp = Paint()..color = const Color(0xFFFFEB3B);
         canvas.drawRect(const Rect.fromLTRB(7, 2, 9, 3), lamp);
         canvas.drawRect(const Rect.fromLTRB(15, 2, 17, 3), lamp);
       default: // 물고기: 머리(위) + 꼬리지느러미(아래) + 눈
         canvas.drawPath(
-            ui.Path()
-              ..moveTo(12, 1)
-              ..cubicTo(17.5, 5, 17, 13, 12, 18.5)
-              ..cubicTo(7, 13, 6.5, 5, 12, 1)
-              ..close(),
-            white);
+          ui.Path()
+            ..moveTo(12, 1)
+            ..cubicTo(17.5, 5, 17, 13, 12, 18.5)
+            ..cubicTo(7, 13, 6.5, 5, 12, 1)
+            ..close(),
+          white,
+        );
         canvas.drawPath(
-            ui.Path()
-              ..moveTo(12, 16.5)
-              ..lineTo(17.5, 23)
-              ..lineTo(12, 21)
-              ..lineTo(6.5, 23)
-              ..close(),
-            white);
+          ui.Path()
+            ..moveTo(12, 16.5)
+            ..lineTo(17.5, 23)
+            ..lineTo(12, 21)
+            ..lineTo(6.5, 23)
+            ..close(),
+          white,
+        );
         canvas.drawCircle(const Offset(10, 6), 1.2, blue);
         canvas.drawCircle(const Offset(14, 6), 1.2, blue);
     }
@@ -3804,12 +4218,13 @@ class _PulsePainter extends CustomPainter {
     }
     if (ringOpacity > 0.01) {
       canvas.drawCircle(
-          c,
-          baseR * ringScale,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 3
-            ..color = color.withValues(alpha: ringOpacity));
+        c,
+        baseR * ringScale,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..color = color.withValues(alpha: ringOpacity),
+      );
     }
 
     // 중심 점: 붕괴 직후(74~82%) 번쩍 커졌다 원래대로.
@@ -3825,11 +4240,12 @@ class _PulsePainter extends CustomPainter {
     final dotR = 6.5 * dotScale;
     if (glow > 0.01) {
       canvas.drawCircle(
-          c,
-          dotR + 5,
-          Paint()
-            ..color = color.withValues(alpha: glow)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
+        c,
+        dotR + 5,
+        Paint()
+          ..color = color.withValues(alpha: glow)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+      );
     }
     canvas.drawCircle(c, dotR + 2, Paint()..color = Colors.white);
     canvas.drawCircle(c, dotR, Paint()..color = color);
@@ -3865,17 +4281,17 @@ class _GpsPoint {
   final String? species; // 조과 마커 색(어종별)용 어종명
 
   _GpsPoint.fromMemo(MemoEntry e)
-      : timestamp = e.timestamp,
-        lat = e.latitude!,
-        lng = e.longitude!,
-        isMemo = true,
-        text = e.text,
-        photoPath = e.photoPath,
-        videoPath = e.videoPath,
-        fishLength = e.fishLength,
-        address = null,
-        isCatch = e.quickCatch,
-        species = e.fishSpecies;
+    : timestamp = e.timestamp,
+      lat = e.latitude!,
+      lng = e.longitude!,
+      isMemo = true,
+      text = e.text,
+      photoPath = e.photoPath,
+      videoPath = e.videoPath,
+      fishLength = e.fishLength,
+      address = null,
+      isCatch = e.quickCatch,
+      species = e.fishSpecies;
 
   String get timeLabel {
     final h = timestamp.hour.toString().padLeft(2, '0');
@@ -3890,7 +4306,8 @@ class _GpsPoint {
 // (위성)가 비치게 한다.
 const int _kOceanPlaceholderLen = 14226;
 final _kTransparentTile = base64Decode(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPgPAAEEAQB9ssjfAAAAAElFTkSuQmCC');
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPgPAAEEAQB9ssjfAAAAAElFTkSuQmCC',
+);
 
 class _OceanMaskTileProvider extends TileProvider {
   @override
@@ -3908,18 +4325,21 @@ class _OceanMaskImage extends ImageProvider<_OceanMaskImage> {
 
   @override
   ImageStreamCompleter loadImage(
-          _OceanMaskImage key, ImageDecoderCallback decode) =>
-      MultiFrameImageStreamCompleter(
-        codec: _loadCodec(decode),
-        scale: 1.0,
-        debugLabel: url,
-      );
+    _OceanMaskImage key,
+    ImageDecoderCallback decode,
+  ) => MultiFrameImageStreamCompleter(
+    codec: _loadCodec(decode),
+    scale: 1.0,
+    debugLabel: url,
+  );
 
   Future<ui.Codec> _loadCodec(ImageDecoderCallback decode) async {
     var bytes = _kTransparentTile;
     try {
-      final res = await http.get(Uri.parse(url),
-          headers: const {'User-Agent': 'com.sgchoisg.nakkda'});
+      final res = await http.get(
+        Uri.parse(url),
+        headers: const {'User-Agent': 'com.sgchoisg.nakkda'},
+      );
       if (res.statusCode == 200 &&
           res.bodyBytes.length != _kOceanPlaceholderLen) {
         bytes = res.bodyBytes;
@@ -3960,13 +4380,15 @@ class _PointPopup extends StatelessWidget {
     final path = point.photoPath ?? point.videoPath;
     final idx = galleryItems.indexWhere((m) => m.path == path);
     if (idx < 0) return null;
-    return () => Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => MediaGalleryScreen(
-            items: galleryItems,
-            initialIndex: idx,
-            savePath: savePath,
-          ),
-        ));
+    return () => Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MediaGalleryScreen(
+          items: galleryItems,
+          initialIndex: idx,
+          savePath: savePath,
+        ),
+      ),
+    );
   }
 
   @override
@@ -3995,7 +4417,9 @@ class _PointPopup extends StatelessWidget {
                 Text(
                   point.timeLabel,
                   style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 14),
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
                 ),
                 const Spacer(),
                 GestureDetector(
@@ -4009,8 +4433,10 @@ class _PointPopup extends StatelessWidget {
             if (point.address != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
-                child: Text('📍 ${point.address}',
-                    style: const TextStyle(fontSize: 13)),
+                child: Text(
+                  '📍 ${point.address}',
+                  style: const TextStyle(fontSize: 13),
+                ),
               ),
             if (point.photoPath != null)
               Padding(
@@ -4060,4 +4486,3 @@ class _PointPopup extends StatelessWidget {
     );
   }
 }
-

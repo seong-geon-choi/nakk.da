@@ -18,6 +18,7 @@ import '../../../core/utils/media_scanner.dart';
 import '../../../core/services/video_tools.dart';
 import '../../../core/services/app_channels.dart';
 import '../../../core/widgets/confirm_dialog.dart';
+import '../domain/video_resolution.dart';
 
 /// 촬영 대기열 prefs 키 — camera_lock_host.dart의 kPendingShakePhotosKey와 동일해야 한다
 /// (원격 촬영이 흔들기 촬영과 같은 큐를 쓰도록).
@@ -92,7 +93,7 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
   bool _isRecording = false;
   int _recordSeconds = 0;
   Timer? _recordTimer;
-  ResolutionPreset _videoResolution = ResolutionPreset.high; // 720p
+  VideoQuality _videoQuality = videoQualityFrom(null); // 기본 720p(480p·15fps~1080p)
 
   // 블랙박스: 녹화를 조각 파일로 이어 가다가 '저장'을 누르면 마지막 N분만 잘라 저장하고
   // 녹화는 계속한다. 다음 저장은 직전 저장 이후만 담는다(같은 장면 중복 저장 방지).
@@ -251,7 +252,7 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
       setState(() {
         if (lastVideo) _isVideoMode = true;
         if (lastFront != null) _useFrontCamera = lastFront;
-        _videoResolution = saved == '1080p' ? ResolutionPreset.veryHigh : ResolutionPreset.high;
+        _videoQuality = videoQualityFrom(saved);
         _blackbox = video.blackbox;
         _bbMinutes = video.minutes;
       });
@@ -350,8 +351,9 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
               selected.lensDirection == CameraLensDirection.front;
           final ctrl = CameraController(
             selected,
-            _isVideoMode ? _videoResolution : ResolutionPreset.high,
+            _isVideoMode ? _videoQuality.preset : ResolutionPreset.high,
             enableAudio: _isVideoMode,
+            fps: _isVideoMode ? _videoQuality.fps : null,
             imageFormatGroup: ImageFormatGroup.jpeg,
           );
           await ctrl.initialize();
@@ -460,6 +462,10 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
         } else {
           await _switchMode(toVideo);
         }
+        break;
+      // 워치가 상태를 다시 묻는다(워치 앱 재진입 등) — 현재 상태만 알린다.
+      case 'remoteState':
+        _reportState();
         break;
       // 워치에서 동영상 탭을 다시 누름: 동영상 ↔ 블랙박스 전환.
       case 'remoteBlackbox':
@@ -577,19 +583,17 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
 
   Future<void> _toggleResolution() async {
     if (_isRecording) return;
-    final next = _videoResolution == ResolutionPreset.high
-        ? ResolutionPreset.veryHigh
-        : ResolutionPreset.high;
+    final next = nextVideoQuality(_videoQuality);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('video_resolution', next == ResolutionPreset.veryHigh ? '1080p' : '720p');
+    await prefs.setString('video_resolution', next.label);
     final oldCtrl = _ctrl;
     setState(() {
-      _videoResolution = next;
+      _videoQuality = next;
       _ctrl = null;
     });
     await oldCtrl?.dispose();
     await _initCamera();
-    _showToast(next == ResolutionPreset.veryHigh ? '1080p' : '720p');
+    _showToast(next.label);
   }
 
   /// 폰 셔터: 촬영 → 결과 누적 → "추가 촬영?" 팝업. 화면은 유지하고, '돌아가기'를
@@ -1227,7 +1231,7 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: _rot(Text(
-                          _videoResolution == ResolutionPreset.veryHigh ? '1080p' : '720p',
+                          _videoQuality.label,
                           style: TextStyle(
                             color: _isRecording ? Colors.white38 : Colors.white,
                             fontSize: 13,
