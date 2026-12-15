@@ -7,10 +7,8 @@ import 'settings_provider.dart';
 import '../../backup/presentation/backup_provider.dart';
 import 'watermark_settings_screen.dart';
 import 'watch_settings_screen.dart';
-import '../../map/presentation/map_screen.dart';
 import '../../species_ai/presentation/species_test_screen.dart';
 import '../../permission/presentation/permission_provider.dart';
-import '../../permission/presentation/location_disclosure.dart';
 import '../../file_list/presentation/file_list_provider.dart';
 import '../../file_list/domain/models/file_summary.dart';
 import '../../memo/presentation/memo_editor_screen.dart';
@@ -1110,45 +1108,6 @@ class _ShakeSensitivitySliderState
           ),
         ],
       ),
-    );
-  }
-}
-
-/// 출퇴근 알림 반경 슬라이더. 50~2000m.
-/// 드래그 중에는 라벨만 갱신하고, 손을 떼는 순간(onChangeEnd) 저장·드라이브 업로드.
-class _CommuteRadiusSlider extends ConsumerStatefulWidget {
-  final int value;
-  const _CommuteRadiusSlider({required this.value});
-
-  @override
-  ConsumerState<_CommuteRadiusSlider> createState() =>
-      _CommuteRadiusSliderState();
-}
-
-class _CommuteRadiusSliderState extends ConsumerState<_CommuteRadiusSlider> {
-  late double _value = widget.value.toDouble();
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Text('반경: ${_value.round()}m',
-              style: Theme.of(context).textTheme.bodyMedium),
-        ),
-        Slider(
-          min: 50,
-          max: 2000,
-          divisions: 39, // 50m 단위
-          value: _value.clamp(50, 2000),
-          label: '${_value.round()}m',
-          onChanged: (v) => setState(() => _value = v),
-          onChangeEnd: (v) =>
-              ref.read(settingsProvider.notifier).updateCommuteRadius(v.round()),
-        ),
-      ],
     );
   }
 }
@@ -2264,7 +2223,6 @@ class _DevMenuSubScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider).valueOrNull;
     final adsEnabled = settings?.adsEnabled ?? false;
-    final commuteOn = settings?.commuteAlarmEnabled ?? false;
     final notifier = ref.read(settingsProvider.notifier);
     return Scaffold(
       appBar: AppBar(title: const Text('개발자 메뉴')),
@@ -2377,41 +2335,6 @@ class _DevMenuSubScreen extends ConsumerWidget {
             ),
           ],
           const Divider(),
-          // 마스터 토글은 스위치에만 반응. 행을 탭하면 상세 설정 화면으로 이동.
-          ListTile(
-            leading: const Icon(Icons.train_outlined),
-            title: const Text('지하철 출퇴근 알림'),
-            subtitle: const Text('탭하여 반경·시간대·지점 등 상세 설정'),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => const _CommuteSettingsScreen())),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Switch(
-                  value: commuteOn,
-                  onChanged: (v) async {
-                    if (v) {
-                      // 이미 승인된 권한은 다시 묻지 않음(경로기록과 위치 권한 공유)
-                      if (!await Permission.locationWhenInUse.isGranted) {
-                        // 백그라운드 위치 사용 전 명시적 공개+동의(정책 요건).
-                        if (!context.mounted ||
-                            !await ensureLocationDisclosure(context)) {
-                          return;
-                        }
-                        await Permission.locationWhenInUse.request();
-                      }
-                      if (!await Permission.notification.isGranted) {
-                        await Permission.notification.request();
-                      }
-                    }
-                    await notifier.updateCommuteEnabled(v);
-                  },
-                ),
-                const Icon(Icons.chevron_right),
-              ],
-            ),
-          ),
-          const Divider(),
           ListTile(
             leading: const Icon(Icons.smart_toy_outlined),
             title: const Text('AI 어종 인식 테스트'),
@@ -2432,231 +2355,6 @@ class _DevMenuSubScreen extends ConsumerWidget {
         ],
       ),
     );
-  }
-}
-
-// 지하철 출퇴근 알림 상세 설정 (하위 화면)
-class _CommuteSettingsScreen extends ConsumerWidget {
-  const _CommuteSettingsScreen();
-
-  static String _hhmm(int minutes) =>
-      '${(minutes ~/ 60).toString().padLeft(2, '0')}:${(minutes % 60).toString().padLeft(2, '0')}';
-
-  static const _soundLabels = {
-    CommuteSoundMode.vibrateOnly: '진동만',
-    CommuteSoundMode.vibrateBell: '진동+벨',
-    CommuteSoundMode.bell: '벨',
-    CommuteSoundMode.silent: '무음',
-    CommuteSoundMode.systemDefault: '안드로이드 설정 따름',
-  };
-
-  static const _windowLabels = {
-    CommuteWindow.am: '출근',
-    CommuteWindow.pm: '퇴근',
-    CommuteWindow.custom: '지정',
-  };
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final s = ref.watch(settingsProvider).valueOrNull;
-    final notifier = ref.read(settingsProvider.notifier);
-    if (s == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-
-    Future<void> pickRange(
-        int start, int end, void Function(int, int) onPicked) async {
-      final st = await showTimePicker(
-        context: context,
-        helpText: '시작 시간',
-        initialTime: TimeOfDay(hour: start ~/ 60, minute: start % 60),
-      );
-      if (st == null) return;
-      if (!context.mounted) return;
-      final en = await showTimePicker(
-        context: context,
-        helpText: '종료 시간',
-        initialTime: TimeOfDay(hour: end ~/ 60, minute: end % 60),
-      );
-      if (en == null) return;
-      onPicked(st.hour * 60 + st.minute, en.hour * 60 + en.minute);
-    }
-
-    Future<void> goToPinOnMap(CommutePin p) async {
-      final ok = await ConfirmDialog.show(
-        context,
-        title: '지도로 이동',
-        content: '지도상의 GPS 위치로 이동합니다.',
-      );
-      if (ok != true || !context.mounted) return;
-      Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => MapScreen(targetLat: p.lat, targetLng: p.lng),
-      ));
-    }
-
-    Widget windowTile({
-      required String name,
-      required IconData icon,
-      required bool enabled,
-      required int start,
-      required int end,
-      required ValueChanged<bool> onToggle,
-      required void Function(int, int) onTime,
-    }) {
-      return ListTile(
-        leading: Icon(icon),
-        title: Text(name),
-        subtitle: Text('${_hhmm(start)} ~ ${_hhmm(end)}'),
-        onTap: () => pickRange(start, end, onTime),
-        trailing: Switch(value: enabled, onChanged: onToggle),
-      );
-    }
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('지하철 출퇴근 알림')),
-      body: ListView(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
-        children: [
-          _CommuteRadiusSlider(value: s.commuteRadius),
-          ListTile(
-            leading: const Icon(Icons.volume_up_outlined),
-            title: const Text('알림음'),
-            trailing: DropdownButton<CommuteSoundMode>(
-              value: s.commuteSoundMode,
-              onChanged: (m) {
-                if (m != null) notifier.updateCommuteSound(m);
-              },
-              items: CommuteSoundMode.values
-                  .map((m) =>
-                      DropdownMenuItem(value: m, child: Text(_soundLabels[m]!)))
-                  .toList(),
-            ),
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.calendar_today_outlined),
-            title: const Text('평일만 감시'),
-            value: s.commuteWeekdaysOnly,
-            onChanged: (v) => notifier.updateCommuteWeekdaysOnly(v),
-          ),
-          const Divider(),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Text('감시 시간대 (각각 켜고/끄기, 탭하여 시간 변경)',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-          ),
-          windowTile(
-            name: '출근',
-            icon: Icons.wb_sunny_outlined,
-            enabled: s.commuteAmEnabled,
-            start: s.commuteAmStart,
-            end: s.commuteAmEnd,
-            onToggle: (v) => notifier.updateCommuteWindowEnabled(am: v),
-            onTime: (a, b) => notifier.updateCommuteWindow(amStart: a, amEnd: b),
-          ),
-          windowTile(
-            name: '퇴근',
-            icon: Icons.nightlight_outlined,
-            enabled: s.commutePmEnabled,
-            start: s.commutePmStart,
-            end: s.commutePmEnd,
-            onToggle: (v) => notifier.updateCommuteWindowEnabled(pm: v),
-            onTime: (a, b) => notifier.updateCommuteWindow(pmStart: a, pmEnd: b),
-          ),
-          windowTile(
-            name: '사용자지정',
-            icon: Icons.more_time_outlined,
-            enabled: s.commuteCustomEnabled,
-            start: s.commuteCustomStart,
-            end: s.commuteCustomEnd,
-            onToggle: (v) => notifier.updateCommuteWindowEnabled(custom: v),
-            onTime: (a, b) =>
-                notifier.updateCommuteWindow(customStart: a, customEnd: b),
-          ),
-          const Divider(),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: Text('알림 지점 (최대 3개)',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-          ),
-          if (s.commutePins.isEmpty)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: Text('지도 화면에서 위치를 길게 눌러 지점을 추가하세요.',
-                  style: TextStyle(fontSize: 13, color: Colors.grey)),
-            )
-          else
-            ...List.generate(s.commutePins.length, (i) {
-              final p = s.commutePins[i];
-              return ListTile(
-                dense: true,
-                leading: IconButton(
-                  icon: const Icon(Icons.place_outlined),
-                  tooltip: '지도에서 위치 보기',
-                  onPressed: () => goToPinOnMap(p),
-                ),
-                title: Text(p.label.isNotEmpty ? p.label : '지점 ${i + 1}'),
-                subtitle: Text(
-                    '${p.lat.toStringAsFixed(5)}, ${p.lng.toStringAsFixed(5)}'),
-                onTap: () => _editPinLabel(context, ref, i, p.label),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    DropdownButton<CommuteWindow>(
-                      value: p.window,
-                      isDense: true,
-                      underline: const SizedBox.shrink(),
-                      onChanged: (w) {
-                        if (w != null) {
-                          notifier.updateCommutePinWindow(i, w);
-                        }
-                      },
-                      items: CommuteWindow.values
-                          .map((w) => DropdownMenuItem(
-                              value: w, child: Text(_windowLabels[w]!)))
-                          .toList(),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline),
-                      tooltip: '삭제',
-                      onPressed: () => notifier.removeCommutePin(i),
-                    ),
-                  ],
-                ),
-              );
-            }),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _editPinLabel(
-      BuildContext context, WidgetRef ref, int index, String current) async {
-    final ctrl = TextEditingController(text: current);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('지점 명칭'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: '예: 집, 회사, 강남역',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-              child: const Text('저장')),
-        ],
-      ),
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
-    if (result != null) {
-      await ref.read(settingsProvider.notifier).updateCommutePinLabel(index, result);
-    }
   }
 }
 
@@ -2959,7 +2657,7 @@ class _BackupSubScreen extends ConsumerWidget {
       context,
       title: '복원',
       content: scope == _SyncScope.settings
-            ? '메모·사진은 그대로 두고\n설정(출퇴근·카운터·워터마크)만\n드라이브 백업에서 복원합니다.'
+            ? '메모·사진은 그대로 두고\n설정(프리셋·카운터·워터마크)만\n드라이브 백업에서 복원합니다.'
             : '드라이브의 ${_scopeLabel(scope)}을(를) 로컬과 날짜 기준으로 병합합니다.\n'
                 '로컬에만 있는 데이터는 유지됩니다.',
       confirmLabel: '복원',
@@ -2976,7 +2674,7 @@ class _BackupSubScreen extends ConsumerWidget {
           return;
         }
         final parts = <String>[];
-        if (r.commuteRestored) parts.add('출퇴근');
+        if (r.presetRestored) parts.add('프리셋');
         if (r.counterRestored) parts.add('카운터');
         if (r.watermarkRestored) parts.add('워터마크');
         showAppToast(context, '${parts.join(', ')} 설정 복원 완료');
@@ -2988,7 +2686,7 @@ class _BackupSubScreen extends ConsumerWidget {
       final parts = <String>[];
       if (result.mediaRestored > 0) parts.add('미디어 ${result.mediaRestored}개 복원');
       if (mediaAlreadyLocal > 0) parts.add('$mediaAlreadyLocal개 이미 로컬');
-      if (result.commuteRestored) parts.add('출퇴근 지점 복원');
+      if (result.presetRestored) parts.add('프리셋 복원');
       if (result.counterRestored) parts.add('카운터 설정 복원');
       if (result.watermarkRestored) parts.add('워터마크 복원');
       final extra = parts.isNotEmpty ? ', ${parts.join(', ')}' : '';

@@ -8,7 +8,7 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 
 /**
- * 알람형 알림 공용 함수 — 출퇴근 도착 알람·물때 알림이 같이 쓴다.
+ * 알람형 알림 공용 함수 — 물때 알림이 쓴다.
  * 잠금화면 위 전체화면([AlarmActivity]) + '끄기' 버튼 + 알림을 밀어 닫으면 중지.
  * '끄기'·밀어 닫기·화면의 끄기 버튼·1분 자동 종료는 모두 [stopIntent]를 보낸다.
  */

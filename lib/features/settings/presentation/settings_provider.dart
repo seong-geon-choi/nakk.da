@@ -20,9 +20,6 @@ export '../domain/models/app_settings.dart'
         WatermarkTextContent,
         QuickLaunchMode,
         ShakeAction,
-        CommuteSoundMode,
-        CommuteWindow,
-        CommutePin,
         MemoComplexity,
         TackleField,
         VesselField;
@@ -58,84 +55,15 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     // 카운터/알림이 네이티브에서 MD를 직접 수정하도록 어종·저장경로 동기화
     await CatchLogService()
         .syncConfig(settings.catchQuickSpecies, settings.savePath);
-    // 출퇴근 알림 추적 중이면, 네이티브가 사용자 스와이프로 중단됐는지 확인 후 정합화.
-    // 중단됐으면 지도 아이콘을 끄고(active=false), 아니면 네이티브 재동기화.
-    if (settings.commuteTracking) {
-      final nativeActive = await TrackingService().commuteIsActive();
-      if (nativeActive) {
-        await TrackingService().commuteSync(_commuteConfig(settings));
-      } else {
-        settings = settings.copyWith(commuteAlarmActive: false);
-        await repo.save(settings);
-      }
-    }
     return settings;
   }
 
-  /// 앱 복귀 시 네이티브 감시 상태와 정합화.
-  /// 대기 알림을 스와이프해 중단한 경우 지도 아이콘을 끈다(active=false).
-  Future<void> reconcileCommuteActive() async {
-    final c = state.valueOrNull;
-    if (c == null || !c.commuteTracking) return;
-    final nativeActive = await TrackingService().commuteIsActive();
-    if (!nativeActive) {
-      await _applyCommute(c.copyWith(commuteAlarmActive: false));
-    }
-  }
-
-  // ── 지하철 출퇴근 알림 ──────────────────────────────
-  Map<String, dynamic> _commuteConfig(AppSettings s) => {
-        'enabled': s.commuteTracking,
-        'radius': s.commuteRadius,
-        'sound': s.commuteSoundMode.name,
-        'pins': s.commutePins
-            .map((p) => {'lat': p.lat, 'lng': p.lng, 'window': p.window.name})
-            .toList(),
-        'amStart': s.commuteAmStart,
-        'amEnd': s.commuteAmEnd,
-        'pmStart': s.commutePmStart,
-        'pmEnd': s.commutePmEnd,
-        'customStart': s.commuteCustomStart,
-        'customEnd': s.commuteCustomEnd,
-        'amEnabled': s.commuteAmEnabled,
-        'pmEnabled': s.commutePmEnabled,
-        'customEnabled': s.commuteCustomEnabled,
-        'weekdaysOnly': s.commuteWeekdaysOnly,
-      };
-
-  Future<void> _applyCommute(AppSettings updated) async {
-    await ref.read(settingsRepositoryProvider).save(updated);
-    state = AsyncData(updated);
-    if (updated.commuteTracking) {
-      await TrackingService().commuteSync(_commuteConfig(updated));
-    } else {
-      await TrackingService().commuteStop();
-    }
-    // 변경된 출퇴근 설정을 드라이브에 자동 백업(백업 켜짐 + Wi-Fi일 때만)
-    unawaited(ref.read(backupProvider.notifier).backupCommuteSettings());
-  }
-
-  /// 출퇴근 설정(지점 포함)을 백업용 JSON 맵으로 직렬화.
-  Map<String, dynamic> commuteBackupJson() {
+  /// 출조정보 프리셋(채비·선사 목록)을 백업용 JSON 맵으로 직렬화.
+  /// 예전 출퇴근 알림 설정과 같은 파일에 담겨 있던 것이라, 드라이브 파일 이름은 그대로 둔다.
+  Map<String, dynamic> presetBackupJson() {
     final s = state.valueOrNull;
     if (s == null) return {};
     return {
-      'enabled': s.commuteAlarmEnabled,
-      'active': s.commuteAlarmActive,
-      'radius': s.commuteRadius,
-      'sound': s.commuteSoundMode.name,
-      'pins': s.commutePins.map((p) => p.toJson()).toList(),
-      'amStart': s.commuteAmStart,
-      'amEnd': s.commuteAmEnd,
-      'pmStart': s.commutePmStart,
-      'pmEnd': s.commutePmEnd,
-      'customStart': s.commuteCustomStart,
-      'customEnd': s.commuteCustomEnd,
-      'amEnabled': s.commuteAmEnabled,
-      'pmEnabled': s.commutePmEnabled,
-      'customEnabled': s.commuteCustomEnabled,
-      'weekdaysOnly': s.commuteWeekdaysOnly,
-      // 출조정보 입력값 재사용을 위한 프리셋 목록
       'tackleRods': s.tackleRods,
       'tackleReels': s.tackleReels,
       'tackleLines': s.tackleLines,
@@ -147,32 +75,11 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     };
   }
 
-  /// 백업 JSON에서 출퇴근 설정 복원(저장 + 서비스 재동기화).
-  Future<void> restoreCommuteFromJson(Map<String, dynamic> j) async {
+  /// 백업 JSON에서 프리셋 복원. 예전 백업의 출퇴근 항목은 무시한다.
+  Future<void> restorePresetsFromJson(Map<String, dynamic> j) async {
     final c = state.valueOrNull;
     if (c == null) return;
-    final pins = (j['pins'] as List<dynamic>? ?? const [])
-        .map((e) => CommutePin.fromJson(e as Map<String, dynamic>))
-        .toList();
-    await _applyCommute(c.copyWith(
-      commuteAlarmEnabled: j['enabled'] as bool?,
-      commuteAlarmActive: j['active'] as bool?,
-      commuteRadius: j['radius'] as int?,
-      commuteSoundMode: CommuteSoundMode.values.firstWhere(
-        (e) => e.name == j['sound'],
-        orElse: () => c.commuteSoundMode,
-      ),
-      commutePins: pins,
-      commuteAmStart: j['amStart'] as int?,
-      commuteAmEnd: j['amEnd'] as int?,
-      commutePmStart: j['pmStart'] as int?,
-      commutePmEnd: j['pmEnd'] as int?,
-      commuteCustomStart: j['customStart'] as int?,
-      commuteCustomEnd: j['customEnd'] as int?,
-      commuteAmEnabled: j['amEnabled'] as bool?,
-      commutePmEnabled: j['pmEnabled'] as bool?,
-      commuteCustomEnabled: j['customEnabled'] as bool?,
-      commuteWeekdaysOnly: j['weekdaysOnly'] as bool?,
+    final updated = c.copyWith(
       tackleRods: _strList(j['tackleRods']),
       tackleReels: _strList(j['tackleReels']),
       tackleLines: _strList(j['tackleLines']),
@@ -181,7 +88,9 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
       vesselPorts: _strList(j['vesselPorts']),
       vesselPoints: _strList(j['vesselPoints']),
       vesselFishTypes: _strList(j['vesselFishTypes']),
-    ));
+    );
+    await ref.read(settingsRepositoryProvider).save(updated);
+    state = AsyncData(updated);
   }
 
   /// 백업 JSON의 문자열 배열 필드를 파싱. 없으면 null(기존값 유지).
@@ -215,120 +124,6 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     );
     await ref.read(settingsRepositoryProvider).save(updated);
     state = AsyncData(updated);
-  }
-
-  Future<void> updateCommuteEnabled(bool value) async {
-    final c = state.valueOrNull;
-    if (c == null) return;
-    // 켤 때는 활성 상태도 함께 켠다(지도 아이콘 기본 활성)
-    await _applyCommute(c.copyWith(
-        commuteAlarmEnabled: value, commuteAlarmActive: value ? true : null));
-  }
-
-  /// 지도 알람 아이콘: 추적 활성/일시중지 토글
-  Future<void> updateCommuteActive(bool value) async {
-    final c = state.valueOrNull;
-    if (c == null) return;
-    await _applyCommute(c.copyWith(commuteAlarmActive: value));
-  }
-
-  Future<void> updateCommuteRadius(int meters) async {
-    final c = state.valueOrNull;
-    if (c == null) return;
-    await _applyCommute(c.copyWith(commuteRadius: meters));
-  }
-
-  Future<void> updateCommuteSound(CommuteSoundMode mode) async {
-    final c = state.valueOrNull;
-    if (c == null) return;
-    await _applyCommute(c.copyWith(commuteSoundMode: mode));
-  }
-
-  Future<void> updateCommuteWindow({
-    int? amStart,
-    int? amEnd,
-    int? pmStart,
-    int? pmEnd,
-    int? customStart,
-    int? customEnd,
-  }) async {
-    final c = state.valueOrNull;
-    if (c == null) return;
-    await _applyCommute(c.copyWith(
-      commuteAmStart: amStart,
-      commuteAmEnd: amEnd,
-      commutePmStart: pmStart,
-      commutePmEnd: pmEnd,
-      commuteCustomStart: customStart,
-      commuteCustomEnd: customEnd,
-    ));
-  }
-
-  Future<void> updateCommuteWindowEnabled({
-    bool? am,
-    bool? pm,
-    bool? custom,
-  }) async {
-    final c = state.valueOrNull;
-    if (c == null) return;
-    await _applyCommute(c.copyWith(
-      commuteAmEnabled: am,
-      commutePmEnabled: pm,
-      commuteCustomEnabled: custom,
-    ));
-  }
-
-  Future<void> updateCommuteWeekdaysOnly(bool value) async {
-    final c = state.valueOrNull;
-    if (c == null) return;
-    await _applyCommute(c.copyWith(commuteWeekdaysOnly: value));
-  }
-
-  Future<void> addCommutePin(double lat, double lng, {String label = ''}) async {
-    final c = state.valueOrNull;
-    if (c == null || c.commutePins.length >= 3) return;
-    await _applyCommute(c.copyWith(commutePins: [
-      ...c.commutePins,
-      CommutePin(lat: lat, lng: lng, label: label),
-    ]));
-  }
-
-  Future<void> removeCommutePin(int index) async {
-    final c = state.valueOrNull;
-    if (c == null || index < 0 || index >= c.commutePins.length) return;
-    await _applyCommute(
-        c.copyWith(commutePins: [...c.commutePins]..removeAt(index)));
-  }
-
-  Future<void> updateCommutePinLabel(int index, String label) async {
-    final c = state.valueOrNull;
-    if (c == null || index < 0 || index >= c.commutePins.length) return;
-    final pins = [...c.commutePins];
-    final p = pins[index];
-    pins[index] =
-        CommutePin(lat: p.lat, lng: p.lng, label: label, window: p.window);
-    await _applyCommute(c.copyWith(commutePins: pins));
-  }
-
-  Future<void> updateCommutePinWindow(int index, CommuteWindow window) async {
-    final c = state.valueOrNull;
-    if (c == null || index < 0 || index >= c.commutePins.length) return;
-    final pins = [...c.commutePins];
-    final p = pins[index];
-    pins[index] =
-        CommutePin(lat: p.lat, lng: p.lng, label: p.label, window: window);
-    await _applyCommute(c.copyWith(commutePins: pins));
-  }
-
-  Future<void> updateCommutePinLocation(
-      int index, double lat, double lng) async {
-    final c = state.valueOrNull;
-    if (c == null || index < 0 || index >= c.commutePins.length) return;
-    final pins = [...c.commutePins];
-    final p = pins[index];
-    pins[index] =
-        CommutePin(lat: lat, lng: lng, label: p.label, window: p.window);
-    await _applyCommute(c.copyWith(commutePins: pins));
   }
 
   final _saf = SafService();
@@ -459,7 +254,7 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     final updated = _copyTackle(c, field, [v, ...c.tacklePresetsFor(field)]);
     await ref.read(settingsRepositoryProvider).save(updated);
     state = AsyncData(updated);
-    unawaited(ref.read(backupProvider.notifier).backupCommuteSettings());
+    unawaited(ref.read(backupProvider.notifier).backupPresetSettings());
   }
 
   Future<void> removeTacklePreset(TackleField field, String value) async {
@@ -469,7 +264,7 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
         c, field, c.tacklePresetsFor(field).where((s) => s != value).toList());
     await ref.read(settingsRepositoryProvider).save(updated);
     state = AsyncData(updated);
-    unawaited(ref.read(backupProvider.notifier).backupCommuteSettings());
+    unawaited(ref.read(backupProvider.notifier).backupPresetSettings());
   }
 
   // ── 선사 프리셋 ───────────────────────────────────────
@@ -489,7 +284,7 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     final updated = _copyVessel(c, field, [v, ...c.vesselPresetsFor(field)]);
     await ref.read(settingsRepositoryProvider).save(updated);
     state = AsyncData(updated);
-    unawaited(ref.read(backupProvider.notifier).backupCommuteSettings());
+    unawaited(ref.read(backupProvider.notifier).backupPresetSettings());
   }
 
   Future<void> removeVesselPreset(VesselField field, String value) async {
@@ -499,7 +294,7 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
         c, field, c.vesselPresetsFor(field).where((s) => s != value).toList());
     await ref.read(settingsRepositoryProvider).save(updated);
     state = AsyncData(updated);
-    unawaited(ref.read(backupProvider.notifier).backupCommuteSettings());
+    unawaited(ref.read(backupProvider.notifier).backupPresetSettings());
   }
 
   Future<void> updateShareEnabled(bool value) async {

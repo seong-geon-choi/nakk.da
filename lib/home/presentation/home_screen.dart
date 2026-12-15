@@ -958,8 +958,6 @@ class _TrackingFabState extends ConsumerState<_TrackingFab>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _refreshStatus();
-      // 대기 알림 스와이프로 감시가 중단됐으면 지도 아이콘을 정합화
-      ref.read(settingsProvider.notifier).reconcileCommuteActive();
       // 날짜가 바뀐 뒤 처음 돌아왔으면 하루 1회 자동 백업(Wi-Fi일 때만).
       unawaited(ref.read(backupProvider.notifier).autoDailyBackup());
     }

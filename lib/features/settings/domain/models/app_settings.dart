@@ -484,12 +484,6 @@ enum ShakeAction { voice, camera, counter }
 
 // ── 앱 전체 설정 ───────────────────────────────────────────────
 
-/// 출퇴근 알림음 모드
-enum CommuteSoundMode { vibrateOnly, vibrateBell, bell, silent, systemDefault }
-
-/// 출퇴근 알림 감시 시간대(지점별 할당)
-enum CommuteWindow { am, pm, custom }
-
 /// 메모 입력항목 복잡도
 /// - simpleFishing: 현장정보 + 메모(조과 포함)
 /// - complexFishing: + 태클 정보, 선사 정보
@@ -501,33 +495,6 @@ enum TackleField { rod, reel, line, rig }
 
 /// 선사 프리셋 항목 종류(선박명/항구/포인트/낚시종류)
 enum VesselField { name, port, point, fishType }
-
-/// 출퇴근 알림 지점(지도에서 길게 눌러 지정)
-class CommutePin {
-  final double lat;
-  final double lng;
-  final String label;
-  final CommuteWindow window; // 이 지점에 할당된 감시 시간대
-  const CommutePin({
-    required this.lat,
-    required this.lng,
-    this.label = '',
-    this.window = CommuteWindow.am,
-  });
-
-  Map<String, dynamic> toJson() =>
-      {'lat': lat, 'lng': lng, 'label': label, 'window': window.name};
-
-  factory CommutePin.fromJson(Map<String, dynamic> j) => CommutePin(
-        lat: (j['lat'] as num).toDouble(),
-        lng: (j['lng'] as num).toDouble(),
-        label: j['label'] as String? ?? '',
-        window: CommuteWindow.values.firstWhere(
-          (e) => e.name == j['window'],
-          orElse: () => CommuteWindow.am,
-        ),
-      );
-}
 
 class AppSettings {
   final String savePath;       // SAF URI (content://) 또는 빈 문자열
@@ -580,28 +547,8 @@ class AppSettings {
   final double trackingFabBottom; // 홈 트래킹 FAB 위치 (bottom)
   final double counterFabRight;   // 홈 카운터 FAB 위치 (right)
   final double counterFabBottom;  // 홈 카운터 FAB 위치 (bottom)
-  // ── 지하철 출퇴근 알림 ──────────────────────────────
-  final bool commuteAlarmEnabled;
-  final int commuteRadius; // 반경(m), 50~2000, 기본 700
-  final CommuteSoundMode commuteSoundMode;
-  final List<CommutePin> commutePins; // 최대 3개
-  final int commuteAmStart; // 출근 창 시작(자정 기준 분), 기본 480(08:00)
-  final int commuteAmEnd;   // 출근 창 종료, 기본 540(09:00)
-  final int commutePmStart; // 퇴근 창 시작, 기본 1140(19:00)
-  final int commutePmEnd;   // 퇴근 창 종료, 기본 1200(20:00)
-  final int commuteCustomStart; // 사용자지정 창 시작, 기본 600(10:00)
-  final int commuteCustomEnd;   // 사용자지정 창 종료, 기본 720(12:00)
-  final bool commuteAmEnabled;     // 출근 시간대 활성
-  final bool commutePmEnabled;     // 퇴근 시간대 활성
-  final bool commuteCustomEnabled; // 사용자지정 시간대 활성
-  final bool commuteWeekdaysOnly; // 평일만 감시
-  final bool commuteAlarmActive; // 지도에서 빠르게 켜고/끄는 추적 활성 상태
 
   bool get needsFolderSetup => savePath.isEmpty;
-
-  /// 실제 추적 동작 여부(마스터 ON + 활성 + 지점 있음)
-  bool get commuteTracking =>
-      commuteAlarmEnabled && commuteAlarmActive && commutePins.isNotEmpty;
 
   /// 조과(어종·길이) 입력 표시 여부 — 일반 모드에서만 숨김
   bool get showCatchInput => memoComplexity != MemoComplexity.general;
@@ -672,21 +619,6 @@ class AppSettings {
     // 기본은 세 버튼(현장 정보 100 · 경로 기록 172 · 카운터 244)이 오른쪽에 세로 일직선.
     this.counterFabRight = 16,
     this.counterFabBottom = 244,
-    this.commuteAlarmEnabled = false,
-    this.commuteRadius = 700,
-    this.commuteSoundMode = CommuteSoundMode.systemDefault,
-    this.commutePins = const [],
-    this.commuteAmStart = 480,
-    this.commuteAmEnd = 540,
-    this.commutePmStart = 1140,
-    this.commutePmEnd = 1200,
-    this.commuteCustomStart = 600,
-    this.commuteCustomEnd = 720,
-    this.commuteAmEnabled = true,
-    this.commutePmEnabled = true,
-    this.commuteCustomEnabled = false,
-    this.commuteWeekdaysOnly = true,
-    this.commuteAlarmActive = true,
     this.tackleRods = const [],
     this.tackleReels = const [],
     this.tackleLines = const [],
@@ -754,21 +686,6 @@ class AppSettings {
     double? trackingFabBottom,
     double? counterFabRight,
     double? counterFabBottom,
-    bool? commuteAlarmEnabled,
-    int? commuteRadius,
-    CommuteSoundMode? commuteSoundMode,
-    List<CommutePin>? commutePins,
-    int? commuteAmStart,
-    int? commuteAmEnd,
-    int? commutePmStart,
-    int? commutePmEnd,
-    int? commuteCustomStart,
-    int? commuteCustomEnd,
-    bool? commuteAmEnabled,
-    bool? commutePmEnabled,
-    bool? commuteCustomEnabled,
-    bool? commuteWeekdaysOnly,
-    bool? commuteAlarmActive,
   }) {
     return AppSettings(
       savePath: savePath ?? this.savePath,
@@ -818,21 +735,6 @@ class AppSettings {
       trackingFabBottom: trackingFabBottom ?? this.trackingFabBottom,
       counterFabRight: counterFabRight ?? this.counterFabRight,
       counterFabBottom: counterFabBottom ?? this.counterFabBottom,
-      commuteAlarmEnabled: commuteAlarmEnabled ?? this.commuteAlarmEnabled,
-      commuteRadius: commuteRadius ?? this.commuteRadius,
-      commuteSoundMode: commuteSoundMode ?? this.commuteSoundMode,
-      commutePins: commutePins ?? this.commutePins,
-      commuteAmStart: commuteAmStart ?? this.commuteAmStart,
-      commuteAmEnd: commuteAmEnd ?? this.commuteAmEnd,
-      commutePmStart: commutePmStart ?? this.commutePmStart,
-      commutePmEnd: commutePmEnd ?? this.commutePmEnd,
-      commuteCustomStart: commuteCustomStart ?? this.commuteCustomStart,
-      commuteCustomEnd: commuteCustomEnd ?? this.commuteCustomEnd,
-      commuteAmEnabled: commuteAmEnabled ?? this.commuteAmEnabled,
-      commutePmEnabled: commutePmEnabled ?? this.commutePmEnabled,
-      commuteCustomEnabled: commuteCustomEnabled ?? this.commuteCustomEnabled,
-      commuteWeekdaysOnly: commuteWeekdaysOnly ?? this.commuteWeekdaysOnly,
-      commuteAlarmActive: commuteAlarmActive ?? this.commuteAlarmActive,
     );
   }
 }

@@ -121,7 +121,7 @@ object TideAlarm {
         scheduleNext(ctx)
     }
 
-    /** 출퇴근 도착 알람과 같은 알람형 알림([AlarmAlert]): 전체화면 + 끄기, 1분 뒤 자동 종료. */
+    /** 알람형 알림([AlarmAlert]): 전체화면 + 끄기, 1분 뒤 자동 종료. */
     private fun notify(ctx: Context, item: JSONObject) {
         ensureChannel(ctx)
         // 같은 시각 알림이 서로 덮어쓰지 않도록 시각으로 ID를 나눈다(분 단위).

@@ -122,14 +122,15 @@ class DriveBackupService {
     }
   }
 
-  static const _commuteFile = 'commute_settings.json';
+  // 예전 출퇴근 알림 설정과 같이 쓰던 파일이라 기존 백업과 맞추려고 이름을 그대로 둔다.
+  static const _presetFile = 'commute_settings.json';
 
-  /// 출퇴근 설정(JSON)을 백업 폴더에 업로드(있으면 갱신).
-  Future<void> uploadCommuteSettings(String json) async {
+  /// 출조 프리셋(JSON)을 백업 폴더에 업로드(있으면 갱신).
+  Future<void> uploadPresetSettings(String json) async {
     final api = await _getApi();
     if (api == null) return;
     final folderId = await _getOrCreateFolder(api);
-    final fileId = await _findFile(api, _commuteFile, folderId);
+    final fileId = await _findFile(api, _presetFile, folderId);
     final bytes = utf8.encode(json);
     final media = drive.Media(
       Stream.value(bytes),
@@ -141,7 +142,7 @@ class DriveBackupService {
     } else {
       await api.files.create(
         drive.File()
-          ..name = _commuteFile
+          ..name = _presetFile
           ..parents = [folderId],
         uploadMedia: media,
         $fields: 'id',
@@ -149,12 +150,12 @@ class DriveBackupService {
     }
   }
 
-  /// 백업 폴더의 출퇴근 설정(JSON) 다운로드. 없으면 null.
-  Future<String?> downloadCommuteSettings() async {
+  /// 백업 폴더의 출조 프리셋(JSON) 다운로드. 없으면 null.
+  Future<String?> downloadPresetSettings() async {
     final api = await _getApi();
     if (api == null) return null;
     final folderId = await _getOrCreateFolder(api);
-    final fileId = await _findFile(api, _commuteFile, folderId);
+    final fileId = await _findFile(api, _presetFile, folderId);
     if (fileId == null) return null;
     final media = await api.files.get(
       fileId,

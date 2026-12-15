@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
@@ -15,10 +16,12 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-    <!-- 백그라운드 위치는 쓰지 않는다: 이동경로·출퇴근 감시 모두 위치 포그라운드
+    <!-- 백그라운드 위치는 쓰지 않는다: 이동경로·조과 기록 모두 위치 포그라운드
          서비스(foregroundServiceType=location, 상단 알림)로 동작하므로 "사용 중"
          권한만으로 충분하다. ACCESS_BACKGROUND_LOCATION을 선언하면 구글플레이
          위치 권한 선언 심사가 걸려 검토가 크게 지연된다. -->
+    <!-- 앱이 쓰지 않는 권한. 오래된 라이브러리 때문에 빌드 도구가 자동으로 넣으므로 뺀다. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" tools:node="remove"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
@@ -135,11 +138,6 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
             </intent-filter>
         </receiver>
-
-        <service
-            android:name=".CommuteAlarmService"
-            android:exported="false"
-            android:foregroundServiceType="location"/>
 
         <service
             android:name=".CatchLogService"

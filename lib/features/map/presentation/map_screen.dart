@@ -44,9 +44,7 @@ import '../../../core/widgets/confirm_dialog.dart';
 
 class MapScreen extends ConsumerStatefulWidget {
   final String? filePath;
-  final double? targetLat; // 지정 시 해당 위치로 카메라 이동(출퇴근 지점 보기)
-  final double? targetLng;
-  const MapScreen({super.key, this.filePath, this.targetLat, this.targetLng});
+  const MapScreen({super.key, this.filePath});
 
   @override
   ConsumerState<MapScreen> createState() => _MapScreenState();
@@ -116,10 +114,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   MapController _mapController = MapController();
   double _zoom = 14;
   String _savePath = '';
-  // 출퇴근 지점 드래그 이동 상태: 길게 눌러 이동 모드에 들어간 핀의 인덱스와
-  // 드래그 중 실시간 위치. 지도 위젯 좌표 변환용 키.
+  // 즐겨찾기 드래그 이동: 지도 위젯 좌표 변환용 키.
   final GlobalKey _mapStackKey = GlobalKey();
-  int? _draggingPin;
   int? _draggingFav; // 길게 눌러 옮기는 중인 즐겨찾기 인덱스(위치는 _dragLatLng 공용)
   LatLng? _dragLatLng;
   // 시간대 필터: 하루 중 [시작, 종료] 분(0~1440)에 해당하는 지점만 표시.
@@ -1829,60 +1825,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     setState(() => _timeFilter = RangeValues(start, end));
   }
 
-  // 지도 길게 누르기 → 즐겨찾기 추가. 출퇴근 알림이 켜져 있으면 둘 중 고르게 한다.
-  Future<void> _onMapLongPress(LatLng latlng) async {
-    final s = ref.read(settingsProvider).valueOrNull;
-    if (s == null || !s.commuteAlarmEnabled) {
-      await _addFavorite(latlng);
-      return;
-    }
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.star, color: Color(0xFFFFB300)),
-              title: const Text('즐겨찾기 추가'),
-              onTap: () => Navigator.pop(ctx, 'fav'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.notifications_active_outlined),
-              title: const Text('출퇴근 알림 지점 추가'),
-              onTap: () => Navigator.pop(ctx, 'commute'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (!mounted || choice == null) return;
-    if (choice == 'fav') {
-      await _addFavorite(latlng);
-    } else {
-      await _addCommutePin(latlng);
-    }
-  }
-
-  // 출퇴근 알림 지점 추가(최대 3개)
-  Future<void> _addCommutePin(LatLng latlng) async {
-    final s = ref.read(settingsProvider).valueOrNull;
-    if (s == null) return;
-    if (!s.commuteAlarmActive) {
-      _showToastMessage('지도의 알림 버튼을 켜야 지점을 추가할 수 있습니다');
-      return;
-    }
-    if (s.commutePins.length >= 3) {
-      _showToastMessage('지점은 최대 3개까지입니다');
-      return;
-    }
-    final label = await _askPinLabel();
-    if (label == null) return; // 취소
-    await ref
-        .read(settingsProvider.notifier)
-        .addCommutePin(latlng.latitude, latlng.longitude, label: label);
-    _showToastMessage('출퇴근 알림 지점 추가됨');
-  }
+  // 지도 길게 누르기 → 즐겨찾기 추가.
+  Future<void> _onMapLongPress(LatLng latlng) => _addFavorite(latlng);
 
   // ── 즐겨찾기 ─────────────────────────────────────────────
   static const _kFavHiddenKey = 'fav_hidden_cats'; // 지도에서 숨긴 카테고리(기기 저장)
@@ -2278,66 +2222,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  // 지점 추가 시 이름 입력 다이얼로그. 취소 시 null, 비워두면 빈 문자열.
-  Future<String?> _askPinLabel() async {
-    final ctrl = TextEditingController();
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('지점 이름'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: '예: 집, 회사, 강남역',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('추가'),
-          ),
-        ],
-      ),
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
-    return result;
-  }
-
-  Future<void> _removeCommutePin(int index) async {
-    final ok = await ConfirmDialog.show(
-      context,
-      title: '지점 삭제',
-      content: '이 출퇴근 알림 지점을 삭제할까요?',
-      confirmLabel: '삭제',
-      isDestructive: true,
-    );
-    if (ok == true) {
-      await ref.read(settingsProvider.notifier).removeCommutePin(index);
-    }
-  }
-
-  /// 드래그 중이면 실시간 위치, 아니면 저장된 지점 위치를 반환.
-  LatLng _pinLatLng(int index, CommutePin pin) =>
-      (index == _draggingPin && _dragLatLng != null)
-      ? _dragLatLng!
-      : LatLng(pin.lat, pin.lng);
-
-  /// 지점 핀을 길게 누르면 이동 모드 진입(핀이 커지고 빨간색으로 표시됨).
-  void _onPinDragStart(int index) {
-    setState(() {
-      _draggingPin = index;
-      _dragLatLng = null; // 첫 이동 전까지는 저장된 위치 유지
-    });
-    _showToastMessage('드래그하여 지점 위치를 옮기세요');
-  }
-
   /// 즐겨찾기를 길게 누르면 이동 모드(별이 커짐) — 끌어서 놓으면 그 위치로 저장.
   void _onFavDragStart(int index) {
     setState(() {
@@ -2366,7 +2250,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   /// 드래그 중: 손가락 화면 좌표를 지도 위경도로 변환해 핀을 따라 이동.
   void _onPinDragUpdate(Offset globalPosition) {
-    if (_draggingPin == null && _draggingFav == null) return;
+    if (_draggingFav == null) return;
     final box = _mapStackKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
     final local = box.globalToLocal(globalPosition);
@@ -2374,21 +2258,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
       math.Point(local.dx, local.dy),
     );
     setState(() => _dragLatLng = latlng);
-  }
-
-  /// 드래그 종료: 변경된 위치를 저장하고 이동 모드 해제.
-  Future<void> _onPinDragEnd(int index) async {
-    final latlng = _dragLatLng;
-    setState(() {
-      _draggingPin = null;
-      _dragLatLng = null;
-    });
-    if (latlng != null) {
-      await ref
-          .read(settingsProvider.notifier)
-          .updateCommutePinLocation(index, latlng.latitude, latlng.longitude);
-      if (mounted) _showToastMessage('지점 위치를 이동했습니다');
-    }
   }
 
   /// 이동경로/찍은 좌표를 누르면 저장 시각을 토스트로 표시한다.
@@ -2492,22 +2361,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Widget build(BuildContext context) {
     final showTrackingButton =
         ref.watch(settingsProvider).valueOrNull?.showTrackingButton ?? true;
-    final commuteEnabled = ref.watch(
-      settingsProvider.select(
-        (s) => s.valueOrNull?.commuteAlarmEnabled ?? false,
-      ),
-    );
-    final commutePins = ref.watch(
-      settingsProvider.select(
-        (s) => s.valueOrNull?.commutePins ?? const <CommutePin>[],
-      ),
-    );
-    final commuteRadius = ref.watch(
-      settingsProvider.select((s) => s.valueOrNull?.commuteRadius ?? 200),
-    );
-    final commuteActive = ref.watch(
-      settingsProvider.select((s) => s.valueOrNull?.commuteAlarmActive ?? true),
-    );
     // 시간대 필터 적용된 지점 목록(렌더링 전반에서 이 목록을 사용).
     final dataRange = _dataMinuteRange();
     // 메모 지점 숨김 시 isMemo 지점 제외. 시간대 필터도 함께 적용.
@@ -2631,21 +2484,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   key: ValueKey('${_loadedDate.toIso8601String()}#$_reloadSeq'),
                   mapController: _mapController,
                   options: MapOptions(
-                    initialCameraFit: widget.targetLat != null
-                        ? null
-                        : _cameraFit(),
-                    initialCenter: widget.targetLat != null
-                        ? LatLng(widget.targetLat!, widget.targetLng!)
-                        : _initialCenter,
-                    initialZoom: widget.targetLat != null ? 16 : 15,
-                    onMapReady: () {
-                      if (widget.targetLat != null && mounted) {
-                        _mapController.move(
-                          LatLng(widget.targetLat!, widget.targetLng!),
-                          16,
-                        );
-                      }
-                    },
+                    initialCameraFit: _cameraFit(),
+                    initialCenter: _initialCenter,
+                    initialZoom: 15,
                     onTap: (_, latlng) {
                       // 측정 모드일 때만 거리 측정 점 추가. 경로 점 근처면 스냅해 시각도 기록
                       // (시작/끝 점 시각으로 시간·평균속도 계산). 그 외엔 좌표만(거리만).
@@ -2683,48 +2524,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   ),
                   children: [
                     ..._baseMapLayers(),
-                    // 출퇴근 알림 지점: 반경 원 + 핀(탭하면 삭제, 길게 눌러 드래그 이동)
-                    if (commuteEnabled &&
-                        commuteActive &&
-                        commutePins.isNotEmpty) ...[
-                      CircleLayer(
-                        circles: [
-                          for (var i = 0; i < commutePins.length; i++)
-                            CircleMarker(
-                              point: _pinLatLng(i, commutePins[i]),
-                              radius: commuteRadius.toDouble(),
-                              useRadiusInMeter: true,
-                              color: const Color(0x2218A0FF),
-                              borderColor: const Color(0xFF1976D2),
-                              borderStrokeWidth: 2,
-                            ),
-                        ],
-                      ),
-                      MarkerLayer(
-                        markers: [
-                          for (var i = 0; i < commutePins.length; i++)
-                            Marker(
-                              point: _pinLatLng(i, commutePins[i]),
-                              width: 40,
-                              height: 40,
-                              child: GestureDetector(
-                                onTap: () => _removeCommutePin(i),
-                                onLongPressStart: (_) => _onPinDragStart(i),
-                                onLongPressMoveUpdate: (d) =>
-                                    _onPinDragUpdate(d.globalPosition),
-                                onLongPressEnd: (_) => _onPinDragEnd(i),
-                                child: Icon(
-                                  Icons.train,
-                                  color: _draggingPin == i
-                                      ? const Color(0xFFD32F2F)
-                                      : const Color(0xFF1976D2),
-                                  size: _draggingPin == i ? 40 : 32,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
                     // 연결(_showLines): 보이는 모든 마커를 시간순 단일 선으로 연결.
                     // 이동경로만 켜진 경우엔 트랙 점들을 잇는 기존 경로선과 동일해진다.
                     if (_showLines && linePoints.length >= 2) ...[
@@ -3611,28 +3410,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                               indent: 6,
                               endIndent: 6,
                             ),
-                            // 출퇴근 알림: 설정 마스터 토글이 켜진 경우에만 노출, 추적 켜고/끄기
-                            if (commuteEnabled) ...[
-                              _toolBtn(
-                                commuteActive
-                                    ? Icons.notifications_active
-                                    : Icons.notifications_off_outlined,
-                                commuteActive
-                                    ? Theme.of(context).colorScheme.primary
-                                    : Theme.of(context).colorScheme.onSurface
-                                          .withValues(alpha: 0.4),
-                                () {
-                                  final next = !commuteActive;
-                                  ref
-                                      .read(settingsProvider.notifier)
-                                      .updateCommuteActive(next);
-                                  _showToastMessage(
-                                    next ? '출퇴근 알림 켜짐' : '출퇴근 알림 꺼짐',
-                                  );
-                                },
-                              ),
-                              _divider(),
-                            ],
                             // 현재 위치: 한 번 = 이동, 한 번 더 = 따라가기(+속도), 따라가기 중 = 해제
                             _toolBtn(
                               _followMode

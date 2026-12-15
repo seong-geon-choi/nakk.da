@@ -246,7 +246,7 @@ class VoiceRecordForegroundService : Service() {
     /**
      * 흔들기 → 카메라 전용 액티비티를 잠금화면 위로 실행.
      * 백그라운드/잠금 상태에서 액티비티를 띄우려면 전면 인텐트(full-screen intent)가
-     * 필요하다(출퇴근 알람 AlarmActivity와 동일 메커니즘). 연속 흔들림 오발동을
+     * 필요하다(물때 알림 AlarmActivity와 동일 메커니즘). 연속 흔들림 오발동을
      * 막기 위해 쿨다운을 둔다.
      */
     private fun launchCameraOverLock() {

@@ -54,21 +54,6 @@ class SettingsRepositoryImpl implements SettingsRepository {
   static const _trackingFabBottomKey = 'tracking_fab_bottom_v2';
   static const _counterFabRightKey = 'counter_fab_right_v2';
   static const _counterFabBottomKey = 'counter_fab_bottom_v2';
-  static const _commuteEnabledKey = 'commute_alarm_enabled';
-  static const _commuteRadiusKey = 'commute_radius';
-  static const _commuteSoundKey = 'commute_sound_mode';
-  static const _commutePinsKey = 'commute_pins';
-  static const _commuteAmStartKey = 'commute_am_start';
-  static const _commuteAmEndKey = 'commute_am_end';
-  static const _commutePmStartKey = 'commute_pm_start';
-  static const _commutePmEndKey = 'commute_pm_end';
-  static const _commuteWeekdaysOnlyKey = 'commute_weekdays_only';
-  static const _commuteActiveKey = 'commute_alarm_active';
-  static const _commuteCustomStartKey = 'commute_custom_start';
-  static const _commuteCustomEndKey = 'commute_custom_end';
-  static const _commuteAmEnabledKey = 'commute_am_enabled';
-  static const _commutePmEnabledKey = 'commute_pm_enabled';
-  static const _commuteCustomEnabledKey = 'commute_custom_enabled';
 
   static const defaultMemoDisplayPath = '/storage/emulated/0/Documents/nakkda';
 
@@ -182,30 +167,6 @@ class SettingsRepositoryImpl implements SettingsRepository {
     final trackingFabBottom = prefs.getDouble(_trackingFabBottomKey) ?? 172;
     final counterFabRight = prefs.getDouble(_counterFabRightKey) ?? 16;
     final counterFabBottom = prefs.getDouble(_counterFabBottomKey) ?? 244;
-    final commuteAlarmEnabled = prefs.getBool(_commuteEnabledKey) ?? false;
-    final commuteRadius = prefs.getInt(_commuteRadiusKey) ?? 700;
-    final commuteSoundStr = prefs.getString(_commuteSoundKey);
-    final commuteSoundMode = CommuteSoundMode.values.firstWhere(
-      (e) => e.name == commuteSoundStr,
-      orElse: () => CommuteSoundMode.systemDefault,
-    );
-    final commutePinsStr = prefs.getString(_commutePinsKey);
-    final commutePins = commutePinsStr != null
-        ? (jsonDecode(commutePinsStr) as List<dynamic>)
-            .map((e) => CommutePin.fromJson(e as Map<String, dynamic>))
-            .toList()
-        : const <CommutePin>[];
-    final commuteAmStart = prefs.getInt(_commuteAmStartKey) ?? 480;
-    final commuteAmEnd = prefs.getInt(_commuteAmEndKey) ?? 540;
-    final commutePmStart = prefs.getInt(_commutePmStartKey) ?? 1140;
-    final commutePmEnd = prefs.getInt(_commutePmEndKey) ?? 1200;
-    final commuteWeekdaysOnly = prefs.getBool(_commuteWeekdaysOnlyKey) ?? true;
-    final commuteAlarmActive = prefs.getBool(_commuteActiveKey) ?? true;
-    final commuteCustomStart = prefs.getInt(_commuteCustomStartKey) ?? 600;
-    final commuteCustomEnd = prefs.getInt(_commuteCustomEndKey) ?? 720;
-    final commuteAmEnabled = prefs.getBool(_commuteAmEnabledKey) ?? true;
-    final commutePmEnabled = prefs.getBool(_commutePmEnabledKey) ?? true;
-    final commuteCustomEnabled = prefs.getBool(_commuteCustomEnabledKey) ?? false;
 
     return AppSettings(
       savePath: saveUri,
@@ -252,21 +213,6 @@ class SettingsRepositoryImpl implements SettingsRepository {
       trackingFabBottom: trackingFabBottom,
       counterFabRight: counterFabRight,
       counterFabBottom: counterFabBottom,
-      commuteAlarmEnabled: commuteAlarmEnabled,
-      commuteRadius: commuteRadius,
-      commuteSoundMode: commuteSoundMode,
-      commutePins: commutePins,
-      commuteAmStart: commuteAmStart,
-      commuteAmEnd: commuteAmEnd,
-      commutePmStart: commutePmStart,
-      commutePmEnd: commutePmEnd,
-      commuteWeekdaysOnly: commuteWeekdaysOnly,
-      commuteAlarmActive: commuteAlarmActive,
-      commuteCustomStart: commuteCustomStart,
-      commuteCustomEnd: commuteCustomEnd,
-      commuteAmEnabled: commuteAmEnabled,
-      commutePmEnabled: commutePmEnabled,
-      commuteCustomEnabled: commuteCustomEnabled,
     );
   }
 
@@ -333,22 +279,6 @@ class SettingsRepositoryImpl implements SettingsRepository {
     await prefs.setDouble(_trackingFabBottomKey, settings.trackingFabBottom);
     await prefs.setDouble(_counterFabRightKey, settings.counterFabRight);
     await prefs.setDouble(_counterFabBottomKey, settings.counterFabBottom);
-    await prefs.setBool(_commuteEnabledKey, settings.commuteAlarmEnabled);
-    await prefs.setInt(_commuteRadiusKey, settings.commuteRadius);
-    await prefs.setString(_commuteSoundKey, settings.commuteSoundMode.name);
-    await prefs.setString(_commutePinsKey,
-        jsonEncode(settings.commutePins.map((p) => p.toJson()).toList()));
-    await prefs.setInt(_commuteAmStartKey, settings.commuteAmStart);
-    await prefs.setInt(_commuteAmEndKey, settings.commuteAmEnd);
-    await prefs.setInt(_commutePmStartKey, settings.commutePmStart);
-    await prefs.setInt(_commutePmEndKey, settings.commutePmEnd);
-    await prefs.setBool(_commuteWeekdaysOnlyKey, settings.commuteWeekdaysOnly);
-    await prefs.setBool(_commuteActiveKey, settings.commuteAlarmActive);
-    await prefs.setInt(_commuteCustomStartKey, settings.commuteCustomStart);
-    await prefs.setInt(_commuteCustomEndKey, settings.commuteCustomEnd);
-    await prefs.setBool(_commuteAmEnabledKey, settings.commuteAmEnabled);
-    await prefs.setBool(_commutePmEnabledKey, settings.commutePmEnabled);
-    await prefs.setBool(_commuteCustomEnabledKey, settings.commuteCustomEnabled);
   }
 
   Future<String> _defaultPhotoSavePath() async {

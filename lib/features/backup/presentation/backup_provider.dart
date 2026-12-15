@@ -48,12 +48,12 @@ class BackupState {
 class BackupNotifier extends AsyncNotifier<BackupState> {
   final _saf = SafService();
 
-  /// 출퇴근/프리셋 설정 백업 디바운스 타이머(짧은 시간 다수 호출 시 1회만 업로드)
-  Timer? _commuteBackupDebounce;
+  /// 출조 프리셋 설정 백업 디바운스 타이머(짧은 시간 다수 호출 시 1회만 업로드)
+  Timer? _presetBackupDebounce;
 
   @override
   Future<BackupState> build() async {
-    ref.onDispose(() => _commuteBackupDebounce?.cancel());
+    ref.onDispose(() => _presetBackupDebounce?.cancel());
     final settings = await ref.watch(settingsProvider.future);
     final svc = ref.read(driveBackupServiceProvider);
     final isSignedIn = await svc.isSignedIn();
@@ -107,36 +107,36 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
         );
   }
 
-  /// 출퇴근/프리셋 설정 백업을 예약 — 3초 디바운스로 마지막 호출 1회만 업로드.
+  /// 출조 프리셋 설정 백업을 예약 — 3초 디바운스로 마지막 호출 1회만 업로드.
   /// (출조 저장 시 프리셋이 여러 개 한꺼번에 추가되는 상황의 중복 업로드 방지)
-  Future<void> backupCommuteSettings() async {
-    _commuteBackupDebounce?.cancel();
-    _commuteBackupDebounce =
-        Timer(const Duration(seconds: 3), () => unawaited(_uploadCommuteSettings()));
+  Future<void> backupPresetSettings() async {
+    _presetBackupDebounce?.cancel();
+    _presetBackupDebounce =
+        Timer(const Duration(seconds: 3), () => unawaited(_uploadPresetSettings()));
   }
 
   /// 실제 업로드 — 백업 켜짐 + Wi-Fi일 때만
-  Future<void> _uploadCommuteSettings() async {
+  Future<void> _uploadPresetSettings() async {
     final settings = await ref.read(settingsProvider.future);
     if (!settings.driveBackupEnabled) return;
     final svc = ref.read(driveBackupServiceProvider);
     if (!await _networkAllowed()) return;
     try {
       final json =
-          jsonEncode(ref.read(settingsProvider.notifier).commuteBackupJson());
-      await svc.uploadCommuteSettings(json);
+          jsonEncode(ref.read(settingsProvider.notifier).presetBackupJson());
+      await svc.uploadPresetSettings(json);
     } catch (_) {}
   }
 
-  /// 드라이브의 출퇴근 설정을 복원 — 적용되면 true
-  Future<bool> restoreCommuteSettings() async {
+  /// 드라이브의 출조 프리셋을 복원 — 적용되면 true
+  Future<bool> restorePresetSettings() async {
     final svc = ref.read(driveBackupServiceProvider);
     try {
-      final raw = await svc.downloadCommuteSettings();
+      final raw = await svc.downloadPresetSettings();
       if (raw == null) return false;
       await ref
           .read(settingsProvider.notifier)
-          .restoreCommuteFromJson(jsonDecode(raw) as Map<String, dynamic>);
+          .restorePresetsFromJson(jsonDecode(raw) as Map<String, dynamic>);
       return true;
     } catch (_) {
       return false;
@@ -178,17 +178,17 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
     }
   }
 
-  /// 메모·미디어는 건드리지 않고 설정(출퇴근·카운터·워터마크)만 복원.
+  /// 메모·미디어는 건드리지 않고 설정(프리셋·카운터·워터마크)만 복원.
   /// 설정은 개수 집계가 없어 진행바는 무한(바쁨) 형태로 표시한다.
   Future<SettingsRestoreResult> restoreSettingsOnly() async {
     final progress = ref.read(restoreProgressProvider.notifier);
     progress.state = (0, 0);
     try {
-      final commute = await restoreCommuteSettings();
+      final preset = await restorePresetSettings();
       final counter = await restoreCounterSettings();
       final watermark = await restoreWatermarkSettings();
       return SettingsRestoreResult(
-        commuteRestored: commute,
+        presetRestored: preset,
         counterRestored: counter,
         watermarkRestored: watermark,
       );
@@ -197,7 +197,7 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
     }
   }
 
-  /// 메모·사진은 올리지 않고 설정(출퇴근·카운터·워터마크)만 업로드.
+  /// 메모·사진은 올리지 않고 설정(프리셋·카운터·워터마크)만 업로드.
   Future<({bool ok, bool skippedNoWifi})> backupSettingsOnly() async {
     final progress = ref.read(backupProgressProvider.notifier);
     progress.state = (0, 0);
@@ -207,8 +207,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
       final svc = ref.read(driveBackupServiceProvider);
       if (!await _networkAllowed()) return (ok: false, skippedNoWifi: true);
       try {
-        await svc.uploadCommuteSettings(
-            jsonEncode(ref.read(settingsProvider.notifier).commuteBackupJson()));
+        await svc.uploadPresetSettings(
+            jsonEncode(ref.read(settingsProvider.notifier).presetBackupJson()));
         await svc.uploadCounterSettings(
             jsonEncode(await BtRemoteService.exportSoundConfig()));
         for (final name in await BtRemoteService.listSoundFiles()) {
@@ -508,10 +508,10 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
         progress.state = (++done, total);
       }
 
-      // 출퇴근 설정(지점 포함)도 함께 업로드
+      // 출조 프리셋도 함께 업로드
       try {
-        await svc.uploadCommuteSettings(
-            jsonEncode(ref.read(settingsProvider.notifier).commuteBackupJson()));
+        await svc.uploadPresetSettings(
+            jsonEncode(ref.read(settingsProvider.notifier).presetBackupJson()));
       } catch (_) {}
 
       // 카운터 효과음/추임새 설정 + 오디오 파일도 함께 업로드(용량 작아 항상 포함)
@@ -596,8 +596,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
       final includeMedia = settings.driveBackupIncludeMedia;
       final svc = ref.read(driveBackupServiceProvider);
 
-      // 출퇴근 설정(지점 포함) 먼저 복원
-      final commuteRestored = await restoreCommuteSettings();
+      // 출조 프리셋 먼저 복원
+      final presetRestored = await restorePresetSettings();
       // 카운터 효과음/추임새 설정(+오디오 파일) 복원
       final counterRestored = await restoreCounterSettings();
       // 워터마크 템플릿(디자인) 복원
@@ -701,7 +701,7 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
         filesRestored: restored,
         mediaRestored: mediaRestored,
         mediaDriveTotal: driveMediaFiles.length,
-        commuteRestored: commuteRestored,
+        presetRestored: presetRestored,
         counterRestored: counterRestored,
         watermarkRestored: watermarkRestored,
       );
@@ -817,14 +817,14 @@ class RestoreResult {
   final int filesRestored;
   final int mediaRestored;
   final int mediaDriveTotal;
-  final bool commuteRestored;
+  final bool presetRestored;
   final bool counterRestored;
   final bool watermarkRestored;
   const RestoreResult({
     required this.filesRestored,
     this.mediaRestored = 0,
     this.mediaDriveTotal = 0,
-    this.commuteRestored = false,
+    this.presetRestored = false,
     this.counterRestored = false,
     this.watermarkRestored = false,
   });
@@ -832,16 +832,16 @@ class RestoreResult {
 
 /// 설정만 복원(메모·미디어 제외) 결과.
 class SettingsRestoreResult {
-  final bool commuteRestored;
+  final bool presetRestored;
   final bool counterRestored;
   final bool watermarkRestored;
   const SettingsRestoreResult({
-    this.commuteRestored = false,
+    this.presetRestored = false,
     this.counterRestored = false,
     this.watermarkRestored = false,
   });
 
-  bool get any => commuteRestored || counterRestored || watermarkRestored;
+  bool get any => presetRestored || counterRestored || watermarkRestored;
 }
 
 class BackupAllResult {

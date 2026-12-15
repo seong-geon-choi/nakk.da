@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -17,7 +16,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * 알람 전체화면 UI(잠금화면 위 표시) — 출퇴근 도착 알람·물때 알림 공용([AlarmAlert]).
+ * 알람 전체화면 UI(잠금화면 위 표시) — 물때 알림이 쓴다([AlarmAlert]).
  * 제목·문구·중지 동작은 인텐트로 받는다. 여기선 "끄기"로 즉시 중지만 한다.
  */
 class AlarmActivity : Activity() {
@@ -89,14 +88,7 @@ class AlarmActivity : Activity() {
         try {
             @Suppress("DEPRECATION")
             val stop = intent.getParcelableExtra<PendingIntent>(AlarmAlert.EXTRA_STOP)
-            if (stop != null) {
-                stop.send()
-            } else {
-                startService(
-                    Intent(this, CommuteAlarmService::class.java)
-                        .apply { action = CommuteAlarmService.ACTION_STOP_ALARM }
-                )
-            }
+            stop?.send()
         } catch (_: Exception) {}
         finish()
     }
