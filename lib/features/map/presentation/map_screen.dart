@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +13,9 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../memo/domain/models/memo_entry.dart';
+import '../domain/compass_heading.dart';
 import '../domain/follow_pause.dart';
+import '../data/compass_service.dart';
 import '../domain/speed_meter.dart';
 import '../../memo/presentation/memo_provider.dart';
 import '../../location/domain/models/location_status.dart';
@@ -135,6 +138,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _currentLocTimer?.cancel();
     _trackRefreshTimer?.cancel();
     _stopSpeedStream();
+    _compassSub?.cancel();
     _pulseCtrl.dispose();
     super.dispose();
   }
@@ -198,6 +202,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appResumed = state == AppLifecycleState.resumed;
     // 속도계: 앱이 뒤로 가거나 화면이 꺼지면 위치 받기를 멈추고, 돌아오면 다시 받는다.
+    _syncCompass();
     if (!_appResumed) {
       _stopSpeedStream();
     } else if (_speedoOn) {
@@ -249,6 +254,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _speedoRight = p.getDouble(_kSpeedoRight);
     _speedoBottom = p.getDouble(_kSpeedoBottom);
     _followIcon = (p.getInt(_kFollowIcon) ?? 0) % _followIconCount;
+    _headingUp = p.getBool(_kHeadingUp) ?? false;
+    _syncCompass();
     setState(() => _speedKnots = p.getBool(_kSpeedKnots) ?? false);
     _maybeAutoSpeedo();
   }
@@ -283,6 +290,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     });
     _showToastMessage(on ? '내 위치 따라가기' : '따라가기 해제');
     _syncSpeedStream();
+    _syncCompass();
   }
 
   /// 표시 조건(A·C)에 맞게 위치 받기를 시작·중지한다.
@@ -392,6 +400,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// 움직이면(시속 3km 이상) 1초. 30초 넘게 멈춰 있거나 위치가 끊기면
   /// 자동 표시는 숨기고(위치 받기 중지), 따라가기는 5초 주기로 낮춘다.
   void _adjustSpeedRate(double? v) {
+    _syncCompass();
     if (_speedSub == null) return;
     if (v != null && v >= 3) {
       _stillSince = null;
@@ -409,6 +418,113 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
   }
 
+  // ── 나침반 ─────────────────────────────────────────────
+  // 왼쪽 위 나침반: 빨간 바늘이 늘 북쪽. 누르면 '북쪽 위' ↔ '보는 방향 위'(마지막 선택 기억).
+  // 폰 방향 센서는 지도 화면이 보이고 '보는 방향 위'이거나, 따라가기 중 멈춰 있을(시속 3km 미만)
+  // 때만 켠다(배터리).
+  static const _kHeadingUp = 'map_compass_heading_up';
+  bool _headingUp = false;
+  double _mapRotation = 0; // 지도 회전(도, 시계 방향 +)
+  double? _deviceHeading; // 폰이 향한 방향(진북 기준 도). 센서가 꺼져 있으면 null
+  StreamSubscription<CompassReading>? _compassSub;
+  bool _noCompassSensor = false;
+  bool _lowAccuracyWarned = false;
+
+  bool get _needCompass =>
+      !_noCompassSensor &&
+      _appResumed &&
+      (_headingUp || (_followMode && (_speedKmh ?? 0) < 3));
+
+  void _syncCompass() {
+    if (!mounted) return;
+    if (_needCompass) {
+      if (_compassSub != null) return;
+      final c = _mapController.camera.center;
+      _compassSub = CompassService.watch(lat: c.latitude, lng: c.longitude)
+          .listen(_onCompass, onError: (Object e) {
+        _compassSub = null;
+        if (e is PlatformException && e.code == 'no_sensor') {
+          _noCompassSensor = true;
+          if (mounted) {
+            setState(() => _headingUp = false);
+            _showToastMessage('이 폰에는 방향 센서가 없어 나침반 방향을 쓸 수 없어요');
+          }
+        }
+      });
+    } else if (_compassSub != null) {
+      _compassSub!.cancel();
+      _compassSub = null;
+      if (_deviceHeading != null) setState(() => _deviceHeading = null);
+    }
+  }
+
+  void _onCompass(CompassReading r) {
+    if (!mounted) return;
+    setState(() => _deviceHeading = r.heading);
+    if (_headingUp) _rotateMap(mapRotationForHeading(r.heading));
+    if (r.lowAccuracy && !_lowAccuracyWarned) {
+      _lowAccuracyWarned = true;
+      _showToastMessage('나침반이 부정확해요. 폰을 8자로 몇 번 흔들어 보정해 주세요');
+    }
+  }
+
+  /// 코드로 돌릴 때는 onPositionChanged가 오지 않을 수 있어 나침반 각도도 직접 맞춘다.
+  void _rotateMap(double deg) {
+    _mapController.rotate(deg);
+    if (mounted) setState(() => _mapRotation = deg);
+  }
+
+  void _onCompassTap() {
+    if (_headingUp) {
+      _setHeadingUp(false);
+      _rotateMap(0);
+      _showToastMessage('북쪽을 위로 고정');
+    } else if (_noCompassSensor) {
+      // 방향 센서가 없으면 돌려 둔 지도를 북쪽 위로 되돌리기만 한다.
+      _rotateMap(0);
+      _showToastMessage('이 폰에는 방향 센서가 없어 나침반 방향을 쓸 수 없어요');
+    } else {
+      _setHeadingUp(true);
+      _showToastMessage('내가 보는 방향으로 지도 회전');
+    }
+  }
+
+  void _setHeadingUp(bool on) {
+    setState(() => _headingUp = on);
+    SharedPreferences.getInstance().then((p) => p.setBool(_kHeadingUp, on));
+    _syncCompass();
+  }
+
+  /// 위쪽 막대(사진 기간·시간대 필터) 아래에 나침반을 붙인다.
+  Widget _withCompass(Widget bar) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [bar, const SizedBox(height: 8), _buildCompass()],
+      );
+
+  Widget _buildCompass() {
+    return GestureDetector(
+      onTap: _onCompassTap,
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.8),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: _headingUp ? const Color(0xFF1E88E5) : Colors.black26,
+            width: _headingUp ? 2.5 : 1,
+          ),
+          boxShadow: const [BoxShadow(blurRadius: 3, color: Colors.black26)],
+        ),
+        child: Transform.rotate(
+          angle: _mapRotation * math.pi / 180,
+          child: const CustomPaint(painter: _CompassPainter()),
+        ),
+      ),
+    );
+  }
+
   // 따라가기 현위치 아이콘 모양(누를 때마다 다음 모양, 마지막 선택을 기억).
   // 0 화살표 · 1 배 · 2 자동차 · 3 물고기 · 4 나침반 (배·자동차·물고기는 위에서 본 모양)
   static const _kFollowIcon = 'map_follow_icon';
@@ -424,7 +540,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   Widget _buildFollowMarker() {
     const blue = Color(0xFF1E88E5);
-    final h = _followHeading;
+    final h = followMarkerHeading(
+      moveHeading: _followHeading,
+      speedKmh: _speedKmh,
+      deviceHeading: _deviceHeading,
+    );
     final rad = (h ?? 0) * math.pi / 180;
     final circle = BoxDecoration(
       color: blue,
@@ -2487,6 +2607,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     initialCameraFit: _cameraFit(),
                     initialCenter: _initialCenter,
                     initialZoom: 15,
+                    // 보는 방향 위 모드에선 나침반이 지도를 돌리므로 손으로 돌리기는 끈다.
+                    interactionOptions: InteractionOptions(
+                      flags: _headingUp
+                          ? InteractiveFlag.all & ~InteractiveFlag.rotate
+                          : InteractiveFlag.all,
+                    ),
                     onTap: (_, latlng) {
                       // 측정 모드일 때만 거리 측정 점 추가. 경로 점 근처면 스냅해 시각도 기록
                       // (시작/끝 점 시각으로 시간·평균속도 계산). 그 외엔 좌표만(거리만).
@@ -2519,6 +2645,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       }
                       if ((camera.zoom - _zoom).abs() >= 0.5) {
                         setState(() => _zoom = camera.zoom);
+                      }
+                      if ((camera.rotation - _mapRotation).abs() >= 1) {
+                        setState(() => _mapRotation = camera.rotation);
                       }
                     },
                   ),
@@ -3193,18 +3322,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     top: 8,
                     left: 8,
                     right: 56,
-                    child: PhotoPeriodBar(
+                    child: _withCompass(PhotoPeriodBar(
                       all: _photoAll,
                       range: _photoRange,
                       onChanged: _setPhotoRange,
-                    ),
+                    )),
                   ),
                 if (_showTimeFilter && dataRange != null && !_showPhotoMap)
                   Positioned(
                     top: 8,
                     left: 8,
                     right: 56,
-                    child: Material(
+                    child: _withCompass(Material(
                       elevation: 3,
                       borderRadius: BorderRadius.circular(10),
                       color: Theme.of(context)
@@ -3350,7 +3479,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           );
                         }(),
                       ),
-                    ),
+                    )),
+                  ),
+                // 나침반(왼쪽 위). 위쪽 막대가 있으면 그 아래에 붙인다(_withCompass).
+                if (!_showPhotoMap && !(_showTimeFilter && dataRange != null))
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    child: _buildCompass(),
                   ),
                 // 현재 속도(기본 오른쪽 아래, 끌어서 이동).
                 if (_speedoOn) _buildSpeedoPanel(context),
@@ -4262,4 +4398,43 @@ class _PointPopup extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 나침반 바늘: 위쪽 빨강(북)·아래 회색(남), 위에 작은 N.
+class _CompassPainter extends CustomPainter {
+  const _CompassPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.shortestSide / 2;
+    final w = r * 0.28;
+    final north = ui.Path()
+      ..moveTo(c.dx, c.dy - r * 0.62)
+      ..lineTo(c.dx + w, c.dy)
+      ..lineTo(c.dx - w, c.dy)
+      ..close();
+    final south = ui.Path()
+      ..moveTo(c.dx, c.dy + r * 0.62)
+      ..lineTo(c.dx + w, c.dy)
+      ..lineTo(c.dx - w, c.dy)
+      ..close();
+    canvas.drawPath(north, Paint()..color = const Color(0xFFE53935));
+    canvas.drawPath(south, Paint()..color = const Color(0xFF9E9E9E));
+    final tp = TextPainter(
+      text: const TextSpan(
+        text: 'N',
+        style: TextStyle(
+          fontSize: 9,
+          fontWeight: FontWeight.bold,
+          color: Color(0xFFE53935),
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, Offset(c.dx - tp.width / 2, c.dy - r * 0.98));
+  }
+
+  @override
+  bool shouldRepaint(covariant _CompassPainter oldDelegate) => false;
 }

@@ -1176,14 +1176,15 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
                   if (widget.standalone && !_isRecording)
                     GestureDetector(
                       onTap: _goToCounter,
-                      child: Container(
+                      // 가로로 돌리면 글자만이 아니라 버튼(배경)째 돌린다.
+                      child: _rot(Container(
                         padding:
                             const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
                           color: Colors.black54,
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: _rot(const Row(
+                        child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(Icons.exposure_plus_1,
@@ -1195,50 +1196,50 @@ class _CameraRulerScreenState extends ConsumerState<CameraRulerScreen>
                                     fontSize: 13,
                                     fontWeight: FontWeight.bold)),
                           ],
-                        )),
-                      ),
+                        ),
+                      )),
                     ),
                   const Spacer(),
                   // 동영상 모드: 일반/블랙박스 전환 버튼(녹화 중엔 위쪽 녹화 표시와 겹치므로 숨김)
                   if (_isVideoMode && !_isRecording)
                     GestureDetector(
                       onTap: _isRecording ? null : _toggleBlackbox,
-                      child: Container(
+                      child: _rot(Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         margin: const EdgeInsets.only(right: 8),
                         decoration: BoxDecoration(
                           color: Colors.black54,
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: _rot(Text(
+                        child: Text(
                           _blackbox ? '블랙박스 $_bbMinutes분' : '동영상',
                           style: TextStyle(
                             color: _isRecording ? Colors.white60 : Colors.white,
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
                           ),
-                        )),
-                      ),
+                        ),
+                      )),
                     ),
                   // 동영상 모드: 해상도 버튼
                   if (_isVideoMode)
                     GestureDetector(
                       onTap: _isRecording ? null : _toggleResolution,
-                      child: Container(
+                      child: _rot(Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
                           color: Colors.black54,
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: _rot(Text(
+                        child: Text(
                           _videoQuality.label,
                           style: TextStyle(
                             color: _isRecording ? Colors.white38 : Colors.white,
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
                           ),
-                        )),
-                      ),
+                        ),
+                      )),
                     ),
                   const SizedBox(width: 8),
                 ],
