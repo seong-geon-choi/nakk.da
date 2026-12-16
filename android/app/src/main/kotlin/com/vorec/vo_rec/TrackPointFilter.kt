@@ -211,7 +211,8 @@ class TrackPointFilter(private val out: Output) {
      *  - 둘 다 정확하면: 오차 합 × 1.5.
      */
     private fun moveNoise(last: Fix?, f: Fix): Float = when {
-        f.coarse -> minOf((last?.acc ?: 0f) + f.acc, NOISE_CAP_M)
+        // 거친 위치는 적어도 자기 오차만큼은 움직여야 이동으로 본다(오차 400~600m 위치가 200m 상한에 걸려 튀는 것 방지).
+        f.coarse -> maxOf(f.acc, minOf((last?.acc ?: 0f) + f.acc, NOISE_CAP_M))
         last != null && last.coarse -> noise(0f, f.acc)
         else -> noise(last?.acc ?: 0f, f.acc)
     }
