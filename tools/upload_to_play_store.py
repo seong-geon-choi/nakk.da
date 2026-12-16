@@ -114,6 +114,12 @@ def main() -> int:
              "커밋 후 Play Console에서 수동으로 검토 제출",
     )
     ap.add_argument(
+        "--listing-lang",
+        default=None,
+        help="tools/store_listing/<언어>/의 제목·간단한 설명·전체 설명을 같은 edit에 함께 반영"
+             "(예: ko-KR). 따로 반영하면 제출이 둘로 나뉘어 앞 제출이 취소되므로 이 옵션을 쓴다.",
+    )
+    ap.add_argument(
         "--screenshot",
         action="append",
         default=None,
@@ -131,6 +137,17 @@ def main() -> int:
         help="스크린샷 언어 코드(기본 ko-KR)",
     )
     args = ap.parse_args()
+
+    # 등록정보는 업로드 전에 읽고 글자 수를 검사한다(초과면 아무것도 올리지 않음).
+    listing = None
+    if args.listing_lang:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from update_store_listing import LIMITS, load_fields
+
+        listing = load_fields(args.listing_lang)
+        for key, limit in LIMITS.items():
+            if len(listing[key]) > limit:
+                sys.exit(f"[오류] 등록정보 {key} 글자 수 초과: {len(listing[key])}/{limit}")
 
     creds = service_account.Credentials.from_service_account_file(
         args.key, scopes=SCOPES
@@ -221,6 +238,15 @@ def main() -> int:
                 media_body=MediaFileUpload(shot, mimetype=mime, resumable=False),
             ).execute()
             print(f"      스크린샷 등록({args.screenshot_type}/{args.screenshot_lang}): {shot}")
+
+        if listing is not None:
+            edits.listings().update(
+                packageName=args.package,
+                editId=edit_id,
+                language=args.listing_lang,
+                body={"language": args.listing_lang, **listing},
+            ).execute()
+            print(f"      등록정보 반영({args.listing_lang}): 제목·간단한 설명·전체 설명")
 
         edits.commit(
             packageName=args.package,
