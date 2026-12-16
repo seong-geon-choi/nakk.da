@@ -87,7 +87,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                     ? const EmptyStateView(
                         icon: Icons.bar_chart,
                         message: '집계할 조과가 없습니다',
-                        subMessage: '메모에 어종·마릿수·길이를 기록해 보세요',
+                        subMessage: '+1 카운터로 조과를 세거나\n메모에 어종·길이를 적으면 여기에 모입니다',
                       )
                     : ListView(
                         padding: const EdgeInsets.all(16),

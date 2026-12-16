@@ -383,9 +383,9 @@ class _BodyState extends ConsumerState<_Body> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   const EmptyStateView(
-                    icon: Icons.mic_none,
+                    icon: Icons.edit_note,
                     message: '오늘의 메모가 없습니다',
-                    subMessage: '아래 버튼을 눌러 첫 메모를 남겨보세요',
+                    subMessage: "아래 '메모'·'사진'으로 기록하거나\n오른쪽 +1 카운터로 조과를 세어 보세요",
                   ),
                   if (dayFile != null) _hiddenLine(context, dayFile),
                 ],

@@ -542,7 +542,7 @@ class _FavoriteBrowserSheetState extends State<FavoriteBrowserSheet> {
             padding: const EdgeInsets.fromLTRB(56, 0, 16, 12),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Text('즐겨찾기가 없습니다',
+              child: Text('즐겨찾기가 없습니다 · 지도를 길게 눌러 추가',
                   style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
             ),
           ),

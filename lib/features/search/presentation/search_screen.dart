@@ -131,7 +131,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         icon: Icons.search_off,
                         message: hits.isEmpty ? '저장된 메모가 없습니다' : '검색 결과가 없습니다',
                         subMessage: hits.isEmpty
-                            ? null
+                            ? '메모가 쌓이면 글·어종·장소로 찾을 수 있습니다'
                             : '다른 검색어나 필터를 시도해 보세요',
                       )
                     : _ResultList(results: results, savePath: savePath),

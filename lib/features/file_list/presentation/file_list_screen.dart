@@ -132,7 +132,7 @@ class _FileListScreenState extends ConsumerState<FileListScreen> {
             return const EmptyStateView(
               icon: Icons.folder_open,
               message: '저장된 메모가 없습니다',
-              subMessage: '음성 또는 텍스트로 첫 메모를 남겨보세요',
+              subMessage: "첫 화면의 '메모'·'사진'이나 +1 카운터로\n기록을 시작해 보세요",
             );
           }
 

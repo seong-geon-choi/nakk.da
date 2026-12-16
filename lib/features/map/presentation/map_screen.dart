@@ -762,7 +762,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _showPhotoMap = true;
       });
       if (all.isEmpty) {
-        _showToastMessage('사진·영상이 있는 메모가 없습니다');
+        _showToastMessage('사진·영상이 있는 메모가 없습니다. 메모에 사진·영상을 붙이면 여기에 모입니다');
       } else {
         _fitPhotos();
       }
@@ -2692,7 +2692,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                           nowOn ? '이동 경로 표시중' : '이동 경로 숨김',
                                         );
                                       }
-                                    : () => _showToastMessage('이동 경로 기록이 없습니다'),
+                                    : () => _showToastMessage("이동 경로 기록이 없습니다. 첫 화면 '경로 기록'을 켜면 쌓입니다"),
                               ),
                             // 사진 지도(모든 메모의 사진·영상, 기간 선택)
                             _toolBtn(
