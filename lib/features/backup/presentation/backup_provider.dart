@@ -13,6 +13,7 @@ import '../../../core/services/saf_service.dart';
 import '../../../core/services/tracking_service.dart';
 import '../../../core/services/bt_remote_service.dart';
 import '../../../core/utils/file_name_parser.dart';
+import '../../../core/services/error_log.dart';
 
 final driveBackupServiceProvider = Provider((_) => DriveBackupService());
 
@@ -74,7 +75,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
       if (email == null) return (ok: false, error: '계정을 선택하지 않았습니다');
       await ref.read(settingsProvider.notifier).updateDriveBackup(enabled: true);
       return (ok: true, error: null);
-    } catch (e) {
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'backup');
       return (ok: false, error: e.toString());
     }
   }
@@ -125,7 +127,9 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
       final json =
           jsonEncode(ref.read(settingsProvider.notifier).presetBackupJson());
       await svc.uploadPresetSettings(json);
-    } catch (_) {}
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'backup');
+    }
   }
 
   /// 드라이브의 출조 프리셋을 복원 — 적용되면 true
@@ -138,7 +142,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
           .read(settingsProvider.notifier)
           .restorePresetsFromJson(jsonDecode(raw) as Map<String, dynamic>);
       return true;
-    } catch (_) {
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'backup');
       return false;
     }
   }
@@ -158,7 +163,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
       if (raw == null) return false;
       await BtRemoteService.importSoundConfig(jsonDecode(raw) as Map<String, dynamic>);
       return true;
-    } catch (_) {
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'backup');
       return false;
     }
   }
@@ -173,7 +179,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
           .read(settingsProvider.notifier)
           .restoreWatermarkFromJson(jsonDecode(raw) as Map<String, dynamic>);
       return true;
-    } catch (_) {
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'backup');
       return false;
     }
   }
@@ -221,7 +228,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
             jsonEncode(ref.read(settingsProvider.notifier).watermarkBackupJson()));
         await _updateSyncStatus(true);
         return (ok: true, skippedNoWifi: false);
-      } catch (_) {
+      } catch (e, st) {
+        ErrorLog.instance.record(e, st, where: 'backup');
         await _updateSyncStatus(false);
         return (ok: false, skippedNoWifi: false);
       }
@@ -249,7 +257,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
       if (content == null) return;
       await svc.syncMdFile(filename, content);
       await _updateSyncStatus(true);
-    } catch (_) {
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'backup');
       await _updateSyncStatus(false);
     }
   }
@@ -261,7 +270,9 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
     if (!await _networkAllowed()) return;
     try {
       await svc.syncMediaFile(localPath);
-    } catch (_) {}
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'backup');
+    }
   }
 
   Future<void> deleteMediaFile(String localPath) async {
@@ -275,7 +286,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
     }
     try {
       await svc.deleteMediaFile(localPath);
-    } catch (_) {
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'backup');
       await _queueDelete(localPath);
     }
   }
@@ -300,7 +312,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
     for (final path in list) {
       try {
         await svc.deleteMediaFile(path);
-      } catch (_) {
+      } catch (e, st) {
+        ErrorLog.instance.record(e, st, where: 'backup');
         failed.add(path);
       }
     }
@@ -322,7 +335,9 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
       final settings = await ref.read(settingsProvider.future);
       if (!settings.driveBackupEnabled || !await _networkAllowed()) return;
       await _flushPendingMdDeletes(savePath);
-    } catch (_) {/* 다음 백업 때 다시 시도 */}
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'backup'); // 다음 백업 때 다시 시도
+    }
   }
 
   Future<Set<String>> _pendingMdDeletes() async {
@@ -342,7 +357,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
       try {
         if (await _read(savePath, name) == null) await svc.trashMdFile(name);
         manifest.remove(name);
-      } catch (_) {
+      } catch (e, st) {
+        ErrorLog.instance.record(e, st, where: 'backup');
         failed.add(name);
       }
     }
@@ -376,7 +392,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
         await backupSettingsOnly();
       }
       await prefs.setString(_autoBackupDateKey, today);
-    } catch (_) {
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'backup');
       // 실패하면 날짜를 남기지 않아 다음에 다시 시도.
     } finally {
       _autoRunning = false;
@@ -466,7 +483,9 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
                 existingId: driveIdMap[item.filename]);
             manifest[item.filename] = item.size;
             succeeded++;
-          } catch (_) {}
+          } catch (e, st) {
+            ErrorLog.instance.record(e, st, where: 'backup');
+          }
           progress.state = (++done, total);
         }));
       }
@@ -486,7 +505,9 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
             manifest[filename] = bytes.length;
             succeeded++;
           }
-        } catch (_) {}
+        } catch (e, st) {
+          ErrorLog.instance.record(e, st, where: 'backup');
+        }
         progress.state = (++done, total);
       }
 
@@ -504,7 +525,9 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
             manifest[ext.name] = bytes.length;
             succeeded++;
           }
-        } catch (_) {}
+        } catch (e, st) {
+          ErrorLog.instance.record(e, st, where: 'backup');
+        }
         progress.state = (++done, total);
       }
 
@@ -512,7 +535,9 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
       try {
         await svc.uploadPresetSettings(
             jsonEncode(ref.read(settingsProvider.notifier).presetBackupJson()));
-      } catch (_) {}
+      } catch (e, st) {
+        ErrorLog.instance.record(e, st, where: 'backup');
+      }
 
       // 카운터 효과음/추임새 설정 + 오디오 파일도 함께 업로드(용량 작아 항상 포함)
       try {
@@ -524,13 +549,17 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
             await svc.syncSoundBytes(name, bytes);
           }
         }
-      } catch (_) {}
+      } catch (e, st) {
+        ErrorLog.instance.record(e, st, where: 'backup');
+      }
 
       // 워터마크 템플릿(디자인) 설정도 함께 업로드
       try {
         await svc.uploadWatermarkSettings(
             jsonEncode(ref.read(settingsProvider.notifier).watermarkBackupJson()));
-      } catch (_) {}
+      } catch (e, st) {
+        ErrorLog.instance.record(e, st, where: 'backup');
+      }
 
       await _saveManifest(manifest);
       await _updateSyncStatus(succeeded + skipped == total);
@@ -663,7 +692,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
             if (merged == localContent) return 0;
             await _write(savePath, driveFile.name, merged, date);
             return 1;
-          } catch (_) {
+          } catch (e, st) {
+            ErrorLog.instance.record(e, st, where: 'backup');
             return 0;
           } finally {
             progress.state = (++done, total);
@@ -688,7 +718,8 @@ class BackupNotifier extends AsyncNotifier<BackupState> {
             if (bytes == null || bytes.isEmpty) return 0;
             await _writeMedia(savePath, driveFile.name, bytes);
             return 1;
-          } catch (_) {
+          } catch (e, st) {
+            ErrorLog.instance.record(e, st, where: 'backup');
             return 0;
           } finally {
             progress.state = (++done, total);

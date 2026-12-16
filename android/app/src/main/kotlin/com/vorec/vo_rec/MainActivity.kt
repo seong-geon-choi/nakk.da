@@ -293,7 +293,9 @@ class MainActivity : FlutterActivity() {
                 "getBuildInfo" -> {
                     result.success(mapOf(
                         "version"   to BuildConfig.VERSION_NAME,
-                        "buildTime" to BuildConfig.BUILD_TIME
+                        "buildTime" to BuildConfig.BUILD_TIME,
+                        "device"    to "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} / " +
+                            "Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})"
                     ))
                 }
                 else -> result.notImplemented()

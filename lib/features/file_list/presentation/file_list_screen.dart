@@ -4,7 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'file_list_provider.dart';
 import '../domain/models/file_summary.dart';
 import '../../../core/widgets/empty_state_view.dart';
-import '../../../core/widgets/ad_banner_slot.dart';
+import '../../../core/ads/feed_ad_position.dart';
+import '../../../core/widgets/native_ad_card.dart';
 import '../../../core/router/app_router.dart';
 import '../../settings/presentation/settings_provider.dart';
 import '../../tide/presentation/tide_calendar.dart';
@@ -161,6 +162,11 @@ class _FileListScreenState extends ConsumerState<FileListScreen> {
             }
           }
 
+          // 메모 3개 뒤(적으면 맨 끝)에 네이티브 광고 한 칸.
+          final adAt =
+              feedAdInsertIndex(items.length, (i) => items[i] is FileSummary);
+          if (adAt != null) items.insert(adAt, const _AdMarker());
+
           return ListView.separated(
             itemCount: items.length,
             separatorBuilder: (_, index) {
@@ -174,6 +180,7 @@ class _FileListScreenState extends ConsumerState<FileListScreen> {
             },
             itemBuilder: (context, index) {
               final item = items[index];
+              if (item is _AdMarker) return const NativeAdCard();
               if (item is _YearMarker) {
                 final total = grouped[item.year]!
                     .values
@@ -200,11 +207,17 @@ class _FileListScreenState extends ConsumerState<FileListScreen> {
         },
       ),
           ),
-          const AdBannerSlot(AdPlacement.memoList),
+          // 하단 배너 대신 목록 사이 네이티브 광고(NativeAdCard). 시스템 바 자리만 둔다.
+          SizedBox(height: MediaQuery.of(context).padding.bottom),
         ],
       ),
     );
   }
+}
+
+// 플랫 리스트에서 네이티브 광고 자리를 나타내는 마커
+class _AdMarker {
+  const _AdMarker();
 }
 
 // 플랫 리스트에서 연도 헤더 / 월 헤더를 구분하기 위한 마커

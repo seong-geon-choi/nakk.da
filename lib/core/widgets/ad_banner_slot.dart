@@ -3,12 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../ads/ad_config.dart';
 export '../ads/ad_config.dart' show AdPlacement;
-import '../../features/settings/presentation/settings_provider.dart';
+import '../ads/ad_pause.dart';
 
 /// 배너 광고 슬롯.
 ///
-/// 설정의 `adsEnabled`가 켜진 경우에만 노출하며, 꺼져 있으면 공간을
-/// 차지하지 않는다(개발자 메뉴의 '광고 노출' 토글로 제어).
+/// 설정의 `adsEnabled`가 켜져 있고 '광고 하루 끄기' 기간이 아닐 때만 노출하며,
+/// 아니면 공간을 차지하지 않는다(adsVisibleProvider).
 ///
 /// AdMob **적응형 배너**(화면 폭 기준)를 요청한다. 적응형 크기는 '최대' 높이라
 /// 실제 광고가 더 낮을 수 있으므로, 로드 전/실패 시에는 표준 높이(50)만 예약하고
@@ -81,9 +81,8 @@ class _AdBannerSlotState extends ConsumerState<AdBannerSlot> {
 
   @override
   Widget build(BuildContext context) {
-    final adsEnabled = ref.watch(
-      settingsProvider.select((s) => s.valueOrNull?.adsEnabled ?? false),
-    );
+    // 개발자 메뉴에서 꺼 두었거나, 보상형 광고로 '하루 끄기' 중이면 숨긴다.
+    final adsEnabled = ref.watch(adsVisibleProvider);
     // 하단 내비게이션 바(제스처/버튼)에 가려지지 않도록 시스템 인셋만큼 띄운다.
     final bottomInset =
         widget.inline ? 0.0 : MediaQuery.of(context).padding.bottom;

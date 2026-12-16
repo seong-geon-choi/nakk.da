@@ -93,13 +93,14 @@ Future<List<({String contentUri, String? path, DateTime timestamp, double? lat, 
 }
 
 /// 빌드 버전 및 빌드 시각 반환.
-Future<({String version, String buildTime})?> getBuildInfo() async {
+Future<({String version, String buildTime, String device})?> getBuildInfo() async {
   try {
     final result = await _channel.invokeMapMethod<String, dynamic>('getBuildInfo');
     if (result == null) return null;
     return (
       version:   result['version']   as String? ?? '-',
       buildTime: result['buildTime'] as String? ?? '-',
+      device:    result['device']    as String? ?? '-',
     );
   } catch (_) {
     return null;

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -14,11 +15,15 @@ import '../../file_list/domain/models/file_summary.dart';
 import '../../memo/presentation/memo_editor_screen.dart';
 import '../../../core/constants/api_keys.dart';
 import '../../../core/utils/media_scanner.dart';
+import '../../../core/services/error_log.dart';
 import '../../../core/services/tracking_service.dart';
 import '../../../core/services/bt_remote_service.dart';
 import '../../../core/services/catch_log_service.dart';
 import '../../../core/services/video_tools.dart';
 import '../../../core/widgets/ad_banner_slot.dart';
+import '../../../core/ads/ad_pause.dart';
+import '../../../core/ads/rewarded_ad_free.dart';
+import '../../../core/utils/date_formatter.dart';
 import '../../permission/presentation/permission_center.dart';
 import '../../location/presentation/location_provider.dart';
 import '../../tide/data/tide_alarm_service.dart';
@@ -29,6 +34,8 @@ import '../../../core/widgets/app_toast.dart';
 
 /// 사용 설명서(GitHub Pages, 저장소 docs/).
 const _kManualUrl = 'https://seong-geon-choi.github.io/nakk.da/';
+// 개인정보처리방침에 공개된 문의 주소.
+const _kContactEmail = 'sgchoisg@gmail.com';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -417,6 +424,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               )),
             ),
 
+            // 광고가 켜진 사용자에게만: 보상형 광고 1편 = 24시간 광고 끄기.
+            if (settings.adsEnabled) ...[
+              const SizedBox(height: 16),
+              const _SectionHeader(label: '광고'),
+              const _AdFreeTile(),
+            ],
             const SizedBox(height: 16),
             const _SectionHeader(label: 'About'),
             ListTile(
@@ -431,6 +444,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                   showAppToast(context, '사용 설명서를 열 수 없습니다');
                 }
               },
+            ),
+            ListTile(
+              leading: const Icon(Icons.bug_report_outlined),
+              title: const Text('문제 보내기'),
+              subtitle: const Text('앱 정보와 최근 오류 기록을 메일로 보냅니다'),
+              trailing: const Icon(Icons.open_in_new),
+              onTap: () => _sendProblemReport(context),
             ),
             _AboutTile(),
             // 후원하기 기능 숨김(광고로 대체 예정). 복원하려면 아래 블록 주석 해제.
@@ -451,6 +471,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     );
   }
 
+}
+
+/// '문제 보내기': 앱 버전·기기·최근 오류 기록을 담아 메일 앱을 연다.
+/// 메일 앱이 없으면 같은 내용을 클립보드에 복사한다.
+Future<void> _sendProblemReport(BuildContext context) async {
+  final info = await getBuildInfo();
+  final log = await ErrorLog.instance.read();
+  final body = buildProblemReportBody(
+    version: info?.version ?? '-',
+    device: info?.device ?? '-',
+    log: log,
+  );
+  final uri = Uri(
+    scheme: 'mailto',
+    path: _kContactEmail,
+    query: 'subject=${Uri.encodeComponent('[낚.다] 문제 신고')}'
+        '&body=${Uri.encodeComponent(body)}',
+  );
+  final ok = await launchUrl(uri, mode: LaunchMode.externalApplication)
+      .catchError((_) => false);
+  if (ok) return;
+  await Clipboard.setData(ClipboardData(text: '받는 사람: $_kContactEmail\n\n$body'));
+  if (context.mounted) {
+    showAppToast(context, '메일 앱을 열 수 없어 내용을 복사했습니다');
+  }
+}
+
+/// 문제 신고 메일 본문. 오류 기록은 마지막 약 3,000자만 넣는다.
+@visibleForTesting
+String buildProblemReportBody({
+  required String version,
+  required String device,
+  required String log,
+}) {
+  final tail = tailEntries(log.trim(), 3000);
+  return '어떤 화면에서 무엇을 했을 때 문제가 생겼는지 적어 주세요.\n\n\n\n'
+      '---- 앱 정보 ----\n'
+      '버전: $version\n'
+      '기기: $device\n\n'
+      '---- 최근 오류 기록 ----\n'
+      '${tail.isEmpty ? '(기록된 오류 없음)' : tail}\n';
 }
 
 Future<void> _showApiKeyDialog(
@@ -2211,6 +2272,54 @@ class _AboutTileState extends State<_AboutTile> {
         title: Text('버전 $_version'),
         subtitle: Text('빌드: $_buildTime'),
       ),
+    );
+  }
+}
+
+/// '광고 하루 끄기': 보상형 광고를 끝까지 보면 24시간 동안 배너·목록 광고를 숨긴다.
+class _AdFreeTile extends ConsumerStatefulWidget {
+  const _AdFreeTile();
+
+  @override
+  ConsumerState<_AdFreeTile> createState() => _AdFreeTileState();
+}
+
+class _AdFreeTileState extends ConsumerState<_AdFreeTile> {
+  bool _loading = false;
+
+  Future<void> _watch() async {
+    setState(() => _loading = true);
+    final earned = await showRewardedAdForAdFree();
+    if (!mounted) return;
+    setState(() => _loading = false);
+    if (earned) {
+      await ref
+          .read(adPauseProvider.notifier)
+          .pauseFor(AdPauseNotifier.rewardDuration);
+      if (mounted) showAppToast(context, '24시간 동안 광고가 보이지 않습니다. 감사합니다!');
+    } else {
+      showAppToast(context, '광고를 끝까지 보지 않았거나 불러오지 못했습니다');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final until = ref.watch(adPauseProvider);
+    final paused = isAdPaused(until, DateTime.now());
+    return ListTile(
+      leading: const Icon(Icons.hide_source),
+      title: const Text('광고 하루 끄기'),
+      subtitle: Text(paused
+          ? '광고 꺼짐 · ${until!.month}/${until.day} ${DateFormatter.toTimeString(until)}까지 (한 편 더 보면 24시간 연장)'
+          : '광고 한 편을 끝까지 보면 24시간 동안 광고가 보이지 않습니다'),
+      trailing: _loading
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.play_circle_outline),
+      onTap: _loading ? null : _watch,
     );
   }
 }

@@ -890,6 +890,8 @@ class _LocationFabState extends ConsumerState<_LocationFab> {
               ),
               Text(
                 '현장 정보',
+                // 고정 크기 둥근 버튼: 큰 글자 설정에서도 넘치지 않게 제한
+                textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.2),
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.onTertiary,
                   fontSize: 9,
@@ -1201,6 +1203,8 @@ class _TrackingFabState extends ConsumerState<_TrackingFab>
                   ),
                   Text(
                     _isActive ? '기록 중' : '경로 기록',
+                    // 고정 크기 둥근 버튼: 큰 글자 설정에서도 넘치지 않게 제한
+                    textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.2),
                     style: TextStyle(
                       color: _isActive ? Colors.white : Theme.of(context).colorScheme.onSecondary,
                       fontSize: 9,
@@ -1210,6 +1214,8 @@ class _TrackingFabState extends ConsumerState<_TrackingFab>
                   if (_trackCount > 0)
                     Text(
                       '$_trackCount',
+                      // 고정 크기 둥근 버튼: 큰 글자 설정에서도 넘치지 않게 제한
+                      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.2),
                       style: TextStyle(
                         color: _isActive ? Colors.white70 : Theme.of(context).colorScheme.onSecondary.withValues(alpha: 0.7),
                         fontSize: 8,
@@ -1416,6 +1422,8 @@ class _CatchLogButtonState extends ConsumerState<_CatchLogButton>
             ),
             Text(
               '카운터',
+              // 고정 크기 둥근 버튼: 큰 글자 설정에서도 넘치지 않게 제한
+              textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.2),
               style: const TextStyle(
                 color: Colors.white,
                 fontSize: 9,

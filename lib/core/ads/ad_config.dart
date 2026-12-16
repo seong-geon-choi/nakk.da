@@ -30,3 +30,18 @@ enum AdPlacement {
   const AdPlacement(this.unitId);
   final String unitId;
 }
+
+/// 메모 목록 사이에 끼우는 네이티브 광고 단위(nakkda-native-memo-list).
+String get nativeAdUnitId => adsIsProd
+    ? 'ca-app-pub-5653160308014888/$_nativeMemoListUnit'
+    : 'ca-app-pub-3940256099942544/2247696110';
+
+/// '광고 하루 끄기' 보상형 광고 단위(nakkda-rewarded-ad-free).
+String get rewardedAdUnitId => adsIsProd
+    ? 'ca-app-pub-5653160308014888/$_rewardedAdFreeUnit'
+    : 'ca-app-pub-3940256099942544/5224354917';
+
+// AdMob에서 만든 실제 단위 번호.
+const _nativeMemoListUnit = '9298940242';
+const _rewardedAdFreeUnit = '1747899076';
+

@@ -28,6 +28,7 @@ import '../../../core/screens/gallery_picker_screen.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/utils/species_detector.dart';
 import '../../../core/widgets/app_toast.dart';
+import '../../../core/services/error_log.dart';
 
 /// AR 안전 경고를 이번 앱 실행(프로세스)에서 이미 확인했는지 여부.
 /// 세션당 1회만 표시하고, 앱을 새로 켜면(프로세스 재시작) 다시 표시된다.
@@ -1173,7 +1174,8 @@ class _MemoInputSheetState extends ConsumerState<MemoInputSheet> {
         unawaited(_uploadContribution(_photoPath!, fishSpecies, savePath));
       }
       if (mounted) Navigator.of(context).pop();
-    } catch (e) {
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'memo save');
       if (mounted) {
         showAppToast(context, '저장 실패: $e');
       }

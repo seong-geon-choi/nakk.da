@@ -1,4 +1,5 @@
 import 'app_channels.dart';
+import 'error_log.dart';
 
 /// 조과 기록(알림/잠금화면 카운터)의 Flutter 측 래퍼.
 /// 기록은 네이티브가 MD 파일을 **직접** 추가/삭제하므로(캐시·flush 없음),
@@ -9,13 +10,17 @@ class CatchLogService {
   Future<void> startCatchSession(List<String> species) async {
     try {
       await _channel.invokeMethod('startCatchSession', {'species': species});
-    } catch (_) {}
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'counter');
+    }
   }
 
   Future<void> stopCatchSession() async {
     try {
       await _channel.invokeMethod('stopCatchSession');
-    } catch (_) {}
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'counter');
+    }
   }
 
   /// 카운터/알림이 쓸 어종 목록 + 저장 경로를 네이티브에 동기화.
@@ -24,14 +29,18 @@ class CatchLogService {
     try {
       await _channel.invokeMethod(
           'catchSyncConfig', {'species': species, 'savePath': savePath});
-    } catch (_) {}
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'counter');
+    }
   }
 
   /// 그날(yyyy-MM-dd) 메모의 카운터 기록(🎣)과 조과 요약을 모두 지운다(직접 쓴 글·사진은 남김).
   Future<void> clearCatches(String date) async {
     try {
       await _channel.invokeMethod('clearCatches', {'date': date});
-    } catch (_) {}
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'counter');
+    }
   }
 
   /// 그날(yyyy-MM-dd) 메모에 낚시 종료 때와 같은 '🏁 조과 요약'을 넣는다(기존 요약은 교체).
@@ -40,7 +49,8 @@ class CatchLogService {
     try {
       return await _channel.invokeMethod<bool>('writeCatchSummary', {'date': date}) ??
           false;
-    } catch (_) {
+    } catch (e, st) {
+      ErrorLog.instance.record(e, st, where: 'counter');
       return false;
     }
   }
