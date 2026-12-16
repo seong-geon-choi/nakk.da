@@ -402,6 +402,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
       _loadedDate = date;
       // 새로고침(keepCamera)일 땐 맵을 remount하지 않아 현재 카메라 위치를 유지
       if (!keepCamera) {
+        try {
+          _prevCenter = _mapController.camera.center;
+          _prevZoom = _mapController.camera.zoom;
+        } catch (_) {} // 아직 그려지지 않은 지도
         _reloadSeq++;
         _mapController = MapController();
         _zoom = 14;
@@ -653,10 +657,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
       _measureShowSeg = false;
       _tideFetchTried = false; // 새 날짜 → 물때 자동 수집 재시도 허용
     });
-    // 새 지도가 그려진 뒤 그날 메모·경로가 모두 보이게 맞춘다(기록이 없으면 현재 위치).
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && seq == _dateSeq) _fitAllPoints();
-    });
   }
 
   /// 이전날(-1)·다음날(+1)로 이동. 오늘 이후로는 가지 않는다.
@@ -667,11 +667,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _showDate(next);
   }
 
+  // 새 지도의 첫 화면: 그날 메모와 이동경로가 모두 보이게(날짜 이동 시 경로도 이미 읽혀 있다).
+  // 지도가 그려진 뒤 맞추면 flutter_map의 첫 맞춤·크기 이벤트와 순서가 꼬여 덮이거나 타일이 안 그려진다.
   CameraFit? _cameraFit() {
-    if (_points.length < 2) return null;
-
-    final lats = _points.map((p) => p.lat);
-    final lngs = _points.map((p) => p.lng);
+    final lats = [
+      ..._points.map((p) => p.lat),
+      ..._trackPoints.map((p) => p.lat),
+    ];
+    final lngs = [
+      ..._points.map((p) => p.lng),
+      ..._trackPoints.map((p) => p.lng),
+    ];
+    if (lats.length < 2) return null;
     final minLat = lats.reduce(math.min);
     final maxLat = lats.reduce(math.max);
     final minLng = lngs.reduce(math.min);
@@ -688,9 +695,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (minLat == maxLat && minLng == maxLng) return null;
 
     return CameraFit.bounds(
-      bounds: LatLngBounds.fromPoints(
-        _points.map((p) => LatLng(p.lat, p.lng)).toList(),
-      ),
+      bounds: LatLngBounds(LatLng(minLat, minLng), LatLng(maxLat, maxLng)),
       padding: const EdgeInsets.all(52),
       maxZoom: 18,
     );
@@ -886,7 +891,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   LatLng get _initialCenter => _points.isNotEmpty
       ? LatLng(_points.first.lat, _points.first.lng)
-      : const LatLng(37.5665, 126.9780);
+      : _trackPoints.isNotEmpty
+      ? LatLng(_trackPoints.first.lat, _trackPoints.first.lng)
+      : _prevCenter ?? const LatLng(37.5665, 126.9780);
+
+  // 기록이 없는 날로 넘어갈 때 쓸 직전 지도 위치·확대(서울로 튀지 않게).
+  LatLng? _prevCenter;
+  double? _prevZoom;
 
   // zoom 레벨 기준 겹침 판정 거리 (도 단위)
   double _thresholdDeg() => 0.0003 * math.pow(2.0, 15.0 - _zoom);
@@ -1681,7 +1692,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   options: MapOptions(
                     initialCameraFit: _cameraFit(),
                     initialCenter: _initialCenter,
-                    initialZoom: 15,
+                    initialZoom: _points.isEmpty && _trackPoints.isEmpty
+                        ? (_prevZoom ?? 15)
+                        : 15,
                     // 보는 방향 위 모드에선 나침반이 지도를 돌리므로 손으로 돌리기는 끈다.
                     interactionOptions: InteractionOptions(
                       flags: _headingUp
