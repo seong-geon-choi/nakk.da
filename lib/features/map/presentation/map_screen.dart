@@ -640,13 +640,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final dayFile = await repo.loadDayFile(date, settings.savePath);
     if (!mounted || seq != _dateSeq) return;
     _targetDate = null;
-    _applyBlocks(dayFile?.blocks ?? [], date);
+    // 보기 버튼(경로·선·시간·조과 등) 상태는 날짜를 바꿔도 유지한다. 날짜에 묶인 것만 초기화.
+    _applyBlocks(dayFile?.blocks ?? [], date, resetToggles: false);
     final pts = dayFile?.trackPoints ?? [];
     pts.sort((a, b) => a.timestamp.compareTo(b.timestamp));
     final stays = dayFile?.stayPoints ?? [];
     setState(() {
       _trackPoints = pts;
       _stayPoints = stays;
+      _measureMode = false;
+      _measureClear();
+      _measureShowSeg = false;
+      _tideFetchTried = false; // 새 날짜 → 물때 자동 수집 재시도 허용
+    });
+    // 새 지도가 그려진 뒤 그날 메모·경로가 모두 보이게 맞춘다(기록이 없으면 현재 위치).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && seq == _dateSeq) _fitAllPoints();
     });
   }
 
