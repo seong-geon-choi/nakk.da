@@ -126,6 +126,22 @@ class TideAlarmService {
     } catch (_) {}
   }
 
+  /// 전체 화면 알림을 쓸 수 있는지(안드로이드 14+에서 사용자가 꺼 둘 수 있음). 모르면 true.
+  static Future<bool> canFullScreen() async {
+    try {
+      return await _channel.invokeMethod<bool>('canFullScreen') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// 시스템의 '전체 화면 알림' 허용 화면을 연다.
+  static Future<void> openFullScreenSettings() async {
+    try {
+      await _channel.invokeMethod('openFullScreenSettings');
+    } catch (_) {}
+  }
+
   static Future<DateTime?> activeUntil() async {
     final settings = await TideAlarmSettings.load();
     if (!settings.enabled) return null;

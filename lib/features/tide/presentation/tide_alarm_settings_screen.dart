@@ -8,6 +8,7 @@ import '../data/tide_service.dart';
 import '../domain/models/tide_station.dart';
 import 'station_picker.dart';
 import '../../../core/utils/date_formatter.dart';
+import '../../../core/widgets/confirm_dialog.dart';
 
 /// 설정 › 물때 알림 상세: 만조·간조·일출·일몰 선택 + 몇 분 전 + 기준 관측소.
 /// 전체 켜기/끄기는 설정 화면의 메뉴 옆 스위치에서 한다.
@@ -95,6 +96,30 @@ class _TideAlarmSettingsScreenState
     setState(() => _s = s);
     await s.save();
     await _reschedule();
+    if (s.enabled) await _checkFullScreen();
+  }
+
+  bool _fullScreenAsked = false; // 이 화면에서 한 번만 묻는다
+
+  /// 전체 화면 알림이 꺼져 있으면 허용 화면으로 안내(안 해도 일반 알림으로는 울림).
+  Future<void> _checkFullScreen() async {
+    if (_fullScreenAsked || await TideAlarmService.canFullScreen()) return;
+    _fullScreenAsked = true;
+    if (!mounted) return;
+    final go = await ConfirmDialog.show(
+      context,
+      title: '전체 화면 알림 허용',
+      content: '물때 알림을 잠금 화면에서도 알람처럼 크게 띄우려면 '
+          "'전체 화면 알림' 허용이 필요합니다. 허용하지 않으면 일반 알림으로만 표시됩니다.",
+      confirmLabel: '설정 열기',
+      cancelLabel: '나중에',
+    );
+    if (go) await TideAlarmService.openFullScreenSettings();
+  }
+
+  Future<void> _test() async {
+    await _checkFullScreen();
+    await TideAlarmService.test();
   }
 
   Future<void> _reschedule() async {
@@ -196,7 +221,7 @@ class _TideAlarmSettingsScreenState
                     leading: const Icon(Icons.notifications_active_outlined),
                     title: const Text('알림 시험'),
                     subtitle: const Text('실제 알림처럼 지금 한 번 울립니다'),
-                    onTap: TideAlarmService.test,
+                    onTap: _test,
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),

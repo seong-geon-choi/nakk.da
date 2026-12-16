@@ -66,6 +66,30 @@ object TideAlarm {
                         .put("text", "만조·간조·일출·일몰 알림은 이렇게 울립니다"))
                     result.success(null)
                 }
+                // 안드로이드 14+는 알람·전화 앱이 아니면 '전체 화면 알림'이 기본으로 꺼져 있을 수 있다.
+                // 꺼져 있으면 물때 알림이 전체 화면 대신 일반 알림으로만 뜨므로 설정으로 안내한다.
+                "canFullScreen" -> {
+                    val ok = Build.VERSION.SDK_INT < 34 ||
+                        (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                            .canUseFullScreenIntent()
+                    result.success(ok)
+                }
+                "openFullScreenSettings" -> {
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        try {
+                            activity.startActivity(
+                                Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+                                    .setData(android.net.Uri.parse("package:" + ctx.packageName))
+                            )
+                        } catch (_: Exception) {
+                            activity.startActivity(
+                                Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                            )
+                        }
+                    }
+                    result.success(null)
+                }
                 "cancel" -> {
                     prefs(ctx).edit().remove(KEY_ITEMS).apply()
                     alarmManager(ctx).cancel(pendingIntent(ctx))
