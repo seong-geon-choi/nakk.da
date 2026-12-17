@@ -33,4 +33,21 @@ void main() {
       isNull,
     );
   });
+
+  test('나침반 맞추기 정확도 문구 — 낮을 때만 보정 안내', () {
+    expect(compassAccuracyText(3), '정확도: 높음');
+    expect(compassAccuracyText(2), '정확도: 보통');
+    expect(compassAccuracyText(1), contains('8자'));
+    expect(compassAccuracyText(0), contains('8자'));
+    expect(compassAccuracyText(-1), '정확도 확인 중…');
+  });
+
+  test('8자 보정 완료 — 낮음·보통에서 높음이 될 때만', () {
+    expect(compassCalibrated(1, 3), isTrue);
+    expect(compassCalibrated(2, 3), isTrue);
+    expect(compassCalibrated(0, 3), isTrue);
+    expect(compassCalibrated(-1, 3), isFalse); // 처음부터 높음
+    expect(compassCalibrated(3, 3), isFalse);
+    expect(compassCalibrated(1, 2), isFalse);
+  });
 }

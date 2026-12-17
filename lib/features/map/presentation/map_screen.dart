@@ -14,6 +14,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../memo/domain/models/memo_entry.dart';
 import '../domain/compass_heading.dart';
+import '../domain/compass_shake.dart';
 import '../domain/follow_pause.dart';
 import '../data/compass_service.dart';
 import '../domain/speed_meter.dart';
@@ -26,6 +27,7 @@ import '../../settings/presentation/settings_provider.dart';
 import '../../../core/vworld_key.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../core/utils/file_name_parser.dart';
+import '../../../core/services/app_channels.dart';
 import '../../../core/services/saf_service.dart';
 import '../data/favorite_store.dart';
 import 'favorite_category_ui.dart';
@@ -144,6 +146,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _trackRefreshTimer?.cancel();
     _stopSpeedStream();
     _compassSub?.cancel();
+    _rotateBackTimer?.cancel();
+    _compassInfo.dispose();
+    _shakeEndTimer?.cancel();
     _pulseCtrl.dispose();
     super.dispose();
   }
@@ -257,12 +262,23 @@ class _MapScreenState extends ConsumerState<MapScreen>
   // 폰 방향 센서는 지도 화면이 보이고 '보는 방향 위'이거나, 따라가기 중 멈춰 있을(시속 3km 미만)
   // 때만 켠다(배터리).
   static const _kHeadingUp = 'map_compass_heading_up';
+  static const _kRotateBack = Duration(seconds: 5); // 손 회전 후 되돌리기까지 조작 없는 시간
   bool _headingUp = false;
   double _mapRotation = 0; // 지도 회전(도, 시계 방향 +)
+  // 손으로 지도를 돌렸으면, 지도 조작이 5초 없을 때 북쪽(또는 보는 방향)으로 되돌린다.
+  bool _rotateManual = false;
+  Timer? _rotateBackTimer;
   double? _deviceHeading; // 폰이 향한 방향(진북 기준 도). 센서가 꺼져 있으면 null
   StreamSubscription<CompassReading>? _compassSub;
   bool _noCompassSensor = false;
   bool _lowAccuracyWarned = false;
+  bool _compassSheetOpen = false; // '나침반 맞추기' 창이 열려 있으면 센서를 켜 둔다
+  final _compassInfo = ValueNotifier<CompassReading?>(null);
+  int _lastCompassAcc = -1; // 직전 센서 정확도(8자 보정 완료 알림용)
+  // 8자 흔들기 감지 → 흔들기가 끝나면 그때 정확도를 알린다.
+  final _compassShake = CompassShakeDetector();
+  Timer? _shakeEndTimer;
+  int _accBeforeShake = -1;
   // 따라가기 현위치 아이콘 모양(누를 때마다 다음 모양, 마지막 선택을 기억).
   // 0 화살표 · 1 배 · 2 자동차 · 3 물고기 · 4 나침반 (배·자동차·물고기는 위에서 본 모양)
   static const _kFollowIcon = 'map_follow_icon';
@@ -866,6 +882,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void _showCurrentLocPulse(LatLng at) {
     _currentLocTimer?.cancel();
     setState(() => _currentLocMarker = at);
+    _syncCompass(); // 보는 방향 부채꼴
     _pulseCtrl
       ..reset()
       ..repeat();
@@ -873,6 +890,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       if (!mounted) return;
       _pulseCtrl.stop();
       setState(() => _currentLocMarker = null);
+      _syncCompass();
     });
   }
 
@@ -1695,11 +1713,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     initialZoom: _points.isEmpty && _trackPoints.isEmpty
                         ? (_prevZoom ?? 15)
                         : 15,
-                    // 보는 방향 위 모드에선 나침반이 지도를 돌리므로 손으로 돌리기는 끈다.
-                    interactionOptions: InteractionOptions(
-                      flags: _headingUp
-                          ? InteractiveFlag.all & ~InteractiveFlag.rotate
-                          : InteractiveFlag.all,
+                    // 두 모드 모두 손으로 돌릴 수 있다(5초 뒤 북쪽·보는 방향으로 되돌림).
+                    interactionOptions: const InteractionOptions(
+                      flags: InteractiveFlag.all,
                     ),
                     onTap: (_, latlng) {
                       // 측정 모드일 때만 거리 측정 점 추가. 경로 점 근처면 스냅해 시각도 기록
@@ -1734,6 +1750,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       if ((camera.zoom - _zoom).abs() >= 0.5) {
                         setState(() => _zoom = camera.zoom);
                       }
+                      if (hasGesture) _onMapGesture(camera.rotation);
                       if ((camera.rotation - _mapRotation).abs() >= 1) {
                         setState(() => _mapRotation = camera.rotation);
                       }
@@ -2181,14 +2198,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             width: 96,
                             height: 96,
                             child: IgnorePointer(
-                              child: AnimatedBuilder(
-                                animation: _pulseCtrl,
-                                builder: (_, _) => CustomPaint(
-                                  painter: _PulsePainter(
-                                    _pulseCtrl.value,
-                                    const Color(0xFFFF6D00),
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  _headingCone(96),
+                                  AnimatedBuilder(
+                                    animation: _pulseCtrl,
+                                    builder: (_, _) => CustomPaint(
+                                      size: const Size(96, 96),
+                                      painter: _PulsePainter(
+                                        _pulseCtrl.value,
+                                        const Color(0xFFFF6D00),
+                                      ),
+                                    ),
                                   ),
-                                ),
+                                ],
                               ),
                             ),
                           ),

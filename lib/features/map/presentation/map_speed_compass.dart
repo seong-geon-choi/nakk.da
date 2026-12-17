@@ -176,7 +176,10 @@ extension _MapSpeedCompass on _MapScreenState {
   bool get _needCompass =>
       !_noCompassSensor &&
       _appResumed &&
-      (_headingUp || (_followMode && (_speedKmh ?? 0) < 3));
+      (_headingUp ||
+          _compassSheetOpen ||
+          _followMode || // 내 위치에 '보는 방향' 부채꼴
+          _currentLocMarker != null);
 
   void _syncCompass() {
     if (!mounted) return;
@@ -197,6 +200,7 @@ extension _MapSpeedCompass on _MapScreenState {
     } else if (_compassSub != null) {
       _compassSub!.cancel();
       _compassSub = null;
+      _lastCompassAcc = -1; // 다시 켤 때 첫 값으로 '보정 완료'를 알리지 않게
       if (_deviceHeading != null) _setState(() => _deviceHeading = null);
     }
   }
@@ -204,7 +208,20 @@ extension _MapSpeedCompass on _MapScreenState {
   void _onCompass(CompassReading r) {
     if (!mounted) return;
     _setState(() => _deviceHeading = r.heading);
-    if (_headingUp) _rotateMap(mapRotationForHeading(r.heading));
+    _compassInfo.value = r;
+    if (_compassShake.feed(DateTime.now(), r.heading)) {
+      // 흔드는 중: 시작 전 정확도를 기억하고, 1.5초 조용하면 끝난 것으로 본다.
+      if (_shakeEndTimer == null) _accBeforeShake = _lastCompassAcc;
+      _shakeEndTimer?.cancel();
+      _shakeEndTimer = Timer(const Duration(milliseconds: 1500), _onShakeEnd);
+    } else if (_shakeEndTimer == null &&
+        compassCalibrated(_lastCompassAcc, r.accuracy)) {
+      // 흔들기로 못 잡은(천천히 돌린) 보정도 '높음'이 되면 알린다.
+      _lowAccuracyWarned = false;
+      _showToastMessage('나침반 보정 완료 — 정확도 높음');
+    }
+    if (r.accuracy >= 0) _lastCompassAcc = r.accuracy;
+    if (_headingUp && !_rotateManual) _rotateMap(mapRotationForHeading(r.heading));
     if (r.lowAccuracy && !_lowAccuracyWarned) {
       _lowAccuracyWarned = true;
       _showToastMessage('나침반이 부정확해요. 폰을 8자로 몇 번 흔들어 보정해 주세요');
@@ -217,7 +234,139 @@ extension _MapSpeedCompass on _MapScreenState {
     if (mounted) _setState(() => _mapRotation = deg);
   }
 
+  void _vibrate(List<int> pattern) {
+    AppChannels.media
+        .invokeMethod('vibrate', {'pattern': pattern})
+        .catchError((_) => null);
+  }
+
+  /// 8자 흔들기가 끝나면 지금 정확도를 알린다(바뀌지 않았어도).
+  void _onShakeEnd() {
+    _shakeEndTimer = null;
+    _compassShake.reset();
+    if (!mounted) return;
+    final acc = _lastCompassAcc;
+    final err = _compassInfo.value?.errorDeg;
+    final errText = err == null ? '' : ' (오차 약 ${err.round()}°)';
+    // 흔드는 중엔 화면을 보기 어려워 진동으로도 알린다: 높음 = 짧게 두 번, 그 외 = 길게 한 번.
+    _vibrate(acc == 3 ? const [0, 150, 120, 150] : const [0, 500]);
+    if (compassCalibrated(_accBeforeShake, acc)) {
+      _lowAccuracyWarned = false;
+      _showToastMessage('나침반 보정 완료 — 정확도 높음$errText');
+    } else {
+      _showToastMessage('나침반 ${compassAccuracyText(acc)}$errText');
+    }
+  }
+
+  /// 지도 손 조작마다 부른다. 손으로 돌렸으면 그때부터 조작이 [_kRotateBack] 동안 없을 때
+  /// 북쪽 위(또는 보는 방향)로 되돌린다. 그 사이 나침반은 지도를 돌리지 않는다.
+  void _onMapGesture(double rotation) {
+    if (!_rotateManual && (rotation - _mapRotation).abs() < 1) return;
+    _rotateManual = true;
+    _rotateBackTimer?.cancel();
+    _rotateBackTimer = Timer(_MapScreenState._kRotateBack, _restoreRotation);
+  }
+
+  void _restoreRotation() {
+    _rotateBackTimer?.cancel();
+    if (!mounted || !_rotateManual) return;
+    _rotateManual = false;
+    final h = _deviceHeading;
+    if (!_headingUp) {
+      _rotateMap(0);
+    } else if (h != null) {
+      _rotateMap(mapRotationForHeading(h));
+    }
+  }
+
+  /// 나침반 길게 누르기: 센서 정확도·8자 보정 안내·센서 다시 시작.
+  Future<void> _showCompassCalibrate() async {
+    if (_noCompassSensor) {
+      _showToastMessage('이 폰에는 방향 센서가 없어 나침반 방향을 쓸 수 없어요');
+      return;
+    }
+    _compassSheetOpen = true;
+    _syncCompass();
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+          child: ValueListenableBuilder<CompassReading?>(
+            valueListenable: _compassInfo,
+            builder: (ctx, r, _) {
+              final err = r?.errorDeg;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('나침반 맞추기', style: Theme.of(ctx).textTheme.titleMedium),
+                  const SizedBox(height: 12),
+                  Text(
+                    r == null ? '센서 연결 중…' : compassAccuracyText(r.accuracy),
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
+                  if (err != null) Text('예상 오차 약 ${err.round()}°'),
+                  const SizedBox(height: 16),
+                  const Row(
+                    children: [
+                      Icon(Icons.all_inclusive, size: 40),
+                      SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          '폰을 들고 공중에 8자를 그리듯 천천히 몇 번 돌려 주세요. '
+                          "정확도가 '높음'이 되면 끝입니다.",
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '그래도 방향이 틀리면 [다시 맞추기]를 눌러 보세요. '
+                    '자석 케이스·차 안·배 위 금속 근처에서는 맞춰도 틀어질 수 있어요.',
+                    style: TextStyle(fontSize: 12, color: Theme.of(ctx).hintColor),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('닫기'),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: _restartCompass,
+                        child: const Text('다시 맞추기'),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    _compassSheetOpen = false;
+    _syncCompass();
+  }
+
+  /// 센서를 끊었다 다시 연결 — 흔들림 보정값을 새로 시작하고 편각도 지금 위치로 다시 계산.
+  void _restartCompass() {
+    _compassSub?.cancel();
+    _compassSub = null;
+    _compassInfo.value = null;
+    _lastCompassAcc = -1;
+    _lowAccuracyWarned = false;
+    _syncCompass();
+    _showToastMessage('나침반 센서를 다시 시작했어요');
+  }
+
   void _onCompassTap() {
+    _rotateBackTimer?.cancel();
+    _rotateManual = false;
     if (_headingUp) {
       _setHeadingUp(false);
       _rotateMap(0);
@@ -248,6 +397,7 @@ extension _MapSpeedCompass on _MapScreenState {
   Widget _buildCompass() {
     return GestureDetector(
       onTap: _onCompassTap,
+      onLongPress: _showCompassCalibrate,
       child: Container(
         width: 40,
         height: 40,
@@ -273,6 +423,22 @@ extension _MapSpeedCompass on _MapScreenState {
     _setState(() => _followIcon = (_followIcon + 1) % _MapScreenState._followIconCount);
     SharedPreferences.getInstance().then(
       (p) => p.setInt(_MapScreenState._kFollowIcon, _followIcon),
+    );
+  }
+
+  /// 내 위치 아래 '보는 방향' 부채꼴 — 폰이 향한 실제 방향(진북 기준).
+  /// 마커는 지도와 함께 돌므로 지도 북쪽 기준 각도 그대로 돌리면 된다. 센서 값이 없으면 숨김.
+  Widget _headingCone(double size) {
+    final h = _deviceHeading;
+    if (h == null) return SizedBox(width: size, height: size);
+    return IgnorePointer(
+      child: Transform.rotate(
+        angle: h * math.pi / 180,
+        child: CustomPaint(
+          size: Size(size, size),
+          painter: const _HeadingConePainter(),
+        ),
+      ),
     );
   }
 
@@ -351,11 +517,14 @@ extension _MapSpeedCompass on _MapScreenState {
           ),
         );
     }
-    // 누르면 다음 모양으로.
+    // 누르면 다음 모양으로. 아래에 폰이 향한 방향 부채꼴(이동 방향과 따로).
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: _nextFollowIcon,
-      child: body,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [_headingCone(76), body],
+      ),
     );
   }
 

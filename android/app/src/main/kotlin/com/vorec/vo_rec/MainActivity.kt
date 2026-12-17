@@ -290,6 +290,21 @@ class MainActivity : FlutterActivity() {
                     val uriStr = call.argument<String>("uri") ?: return@setMethodCallHandler result.error("ARG", "uri missing", null)
                     result.success(copyUriToCache(Uri.parse(uriStr)))
                 }
+                "vibrate" -> {
+                    // 패턴(ms): 쉼, 울림, 쉼, 울림… (나침반 보정 알림 등 눈으로 보기 어려울 때)
+                    val pattern = call.argument<List<Int>>("pattern")
+                        ?.map { it.toLong() }?.toLongArray() ?: longArrayOf(0, 300)
+                    try {
+                        val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
+                        } else {
+                            @Suppress("DEPRECATION")
+                            getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
+                        }
+                        vib.vibrate(android.os.VibrationEffect.createWaveform(pattern, -1))
+                    } catch (_: Exception) {}
+                    result.success(null)
+                }
                 "getBuildInfo" -> {
                     result.success(mapOf(
                         "version"   to BuildConfig.VERSION_NAME,

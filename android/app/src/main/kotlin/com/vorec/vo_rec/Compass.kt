@@ -18,7 +18,8 @@ import kotlin.math.sin
 /**
  * 지도 나침반: 회전 벡터 센서(가속도·자기·자이로 합성)로 폰이 향한 방향(진북 기준 도)을 보낸다.
  * Dart가 구독하는 동안에만 센서를 켜고, 구독을 끊으면 바로 끈다.
- * 이벤트: {"h": 0~360 도, "low": 정확도가 낮으면 true}. 센서가 없으면 오류("no_sensor").
+ * 이벤트: {"h": 0~360 도, "low": 정확도가 낮으면 true, "acc": 센서 정확도 0~3(모르면 -1),
+ * "err": 예상 방향 오차(도, 모르면 -1)}. 센서가 없으면 오류("no_sensor").
  * 구독 인자 {"lat","lng"}로 자북→진북 보정(편각)을 계산한다(한국 약 -8~-9°).
  */
 object Compass {
@@ -39,6 +40,7 @@ object Compass {
         private var lastSent = -999.0
         private var lastSentAt = 0L
         private var lowAccuracy = false
+        private var accuracyLevel = -1
         private val rot = FloatArray(9)
         private val remap = FloatArray(9)
         private val orient = FloatArray(3)
@@ -68,6 +70,8 @@ object Compass {
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
             lowAccuracy = accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW
+            accuracyLevel = accuracy
+            lastSent = -999.0 // 정확도가 바뀌면 방향이 그대로여도 다음 값을 바로 보낸다(맞추기 창 표시용)
         }
 
         @Suppress("DEPRECATION")
@@ -98,12 +102,17 @@ object Compass {
             val low = lowAccuracy || estErr > Math.toRadians(30.0)
             // 초당 10번까지, 1° 이상 바뀔 때만 보낸다.
             val now = SystemClock.elapsedRealtime()
-            var diff = Math.abs(deg - lastSent)
-            if (diff > 180) diff = 360 - diff
-            if (now - lastSentAt < 100 || diff < 1.0) return
+            // 처음(lastSent < 0)이면 바로 보낸다. 예전엔 -999와의 차이를 360에서 빼 음수가 되어
+            // '1° 미만 변화'로 판정 → 값을 한 번도 보내지 못했다.
+            if (lastSent >= 0) {
+                var diff = Math.abs(deg - lastSent)
+                if (diff > 180) diff = 360 - diff
+                if (now - lastSentAt < 100 || diff < 1.0) return
+            }
             lastSent = deg
             lastSentAt = now
-            s.success(mapOf("h" to deg, "low" to low))
+            val errDeg = if (estErr >= 0f) Math.toDegrees(estErr.toDouble()) else -1.0
+            s.success(mapOf("h" to deg, "low" to low, "acc" to accuracyLevel, "err" to errDeg))
         }
     }
 }

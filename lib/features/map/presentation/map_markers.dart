@@ -482,6 +482,30 @@ class _PointPopup extends StatelessWidget {
 }
 
 /// 나침반 바늘: 위쪽 빨강(북)·아래 회색(남), 위에 작은 N.
+/// 위쪽(북)을 향한 반투명 부채꼴(60°). 돌려서 폰이 향한 방향을 나타낸다.
+class _HeadingConePainter extends CustomPainter {
+  const _HeadingConePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.shortestSide / 2;
+    final rect = Rect.fromCircle(center: c, radius: r);
+    const sweep = math.pi / 3;
+    final paint = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          const Color(0xFF1E88E5).withValues(alpha: 0.55),
+          const Color(0xFF1E88E5).withValues(alpha: 0.0),
+        ],
+      ).createShader(rect);
+    canvas.drawArc(rect, -math.pi / 2 - sweep / 2, sweep, true, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _HeadingConePainter oldDelegate) => false;
+}
+
 class _CompassPainter extends CustomPainter {
   const _CompassPainter();
 
