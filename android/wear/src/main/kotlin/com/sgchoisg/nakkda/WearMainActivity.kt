@@ -947,8 +947,8 @@ class WearMainActivity : ComponentActivity() {
      *  demo_cam=photo|video|rec|blackbox(폰 카메라 실행 상태), demo_dim=요약(어둡게) 화면. */
     private fun loadDemo(i: Intent) {
         val n = i.getIntExtra("demo_n", 2).coerceIn(1, 2)
-        names = listOf("우럭", "노래미").take(n)
-        counts = listOf(12, 5).take(n)
+        names = listOf("주꾸미", "갑오징어").take(n)
+        counts = listOf(11, 10).take(n)
         lastCatchAt = System.currentTimeMillis() - 17 * 60_000L
         chartNames = names
         chartHours = listOf(

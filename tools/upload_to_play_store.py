@@ -136,7 +136,15 @@ def main() -> int:
         default="ko-KR",
         help="스크린샷 언어 코드(기본 ko-KR)",
     )
+    ap.add_argument(
+        "--replace-screenshots",
+        action="store_true",
+        help="--screenshot을 올리기 전에 같은 종류·언어의 기존 스크린샷을 모두 지운다"
+             "(예: 네모난 옛 워치 스크린샷 교체). 같은 edit에서 처리돼 제출이 나뉘지 않는다.",
+    )
     args = ap.parse_args()
+    if args.replace_screenshots and not args.screenshot:
+        sys.exit("[오류] --replace-screenshots는 새 --screenshot과 함께 써야 합니다(스크린샷이 0장이 됨).")
 
     # 등록정보는 업로드 전에 읽고 글자 수를 검사한다(초과면 아무것도 올리지 않음).
     listing = None
@@ -227,6 +235,15 @@ def main() -> int:
             body={"track": args.track, "releases": [release]},
         ).execute()
         print(f"[3/4] 트랙 할당: {args.track} (status={args.status})")
+
+        if args.replace_screenshots:
+            edits.images().deleteall(
+                packageName=args.package,
+                editId=edit_id,
+                language=args.screenshot_lang,
+                imageType=args.screenshot_type,
+            ).execute()
+            print(f"      기존 스크린샷 삭제({args.screenshot_type}/{args.screenshot_lang})")
 
         for shot in (args.screenshot or []):
             mime = "image/jpeg" if shot.lower().endswith((".jpg", ".jpeg")) else "image/png"
