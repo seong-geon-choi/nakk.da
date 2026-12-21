@@ -28,6 +28,9 @@ class LocationTrackingService : Service() {
         private const val CHANNEL_ID = "nakkda_tracking_channel"
         private const val NOTIFICATION_ID = 1004
         const val ACTION_STOP = "com.sgchoisg.nakkda.STOP_TRACKING"
+        // 정지 판정 타이머용 알람(앱 안에서만 받음)
+        private const val ACTION_STILL_CHECK = "com.sgchoisg.nakkda.STILL_CHECK"
+        private const val ACTION_LOW_POWER = "com.sgchoisg.nakkda.STILL_LOW_POWER"
         const val PREFS_NAME = "nakkda_track_prefs"
         const val PREFS_PENDING_KEY = "pending_points"
         const val PREFS_STAY_KEY = "pending_stays"
@@ -138,6 +141,37 @@ class LocationTrackingService : Service() {
     private var stillProbing = false
     private val switchToLowPower = Runnable { if (isStill) requestStillLowPower() }
 
+    // Handler 타이머는 화면이 꺼져 휴대폰이 잠들면 시간이 멈춘다 — 실내에서 위치가 안 오면 깨울 일이 없어
+    // 3분 정지 판정이 20~30분으로 늘고 그동안 GPS가 계속 켜져 있었다. 같은 시각에 잠들어 있어도 깨우는
+    // 알람을 함께 건다(정확 알람 권한 없이 — 몇 분 늦을 수는 있음). 먼저 오는 쪽이 실행한다.
+    private val alarmManager by lazy { getSystemService(Context.ALARM_SERVICE) as AlarmManager }
+    private fun timerIntent(action: String): PendingIntent = PendingIntent.getBroadcast(
+        this, action.hashCode(), Intent(action).setPackage(packageName),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    private fun postTimer(r: Runnable, action: String, delayMs: Long) {
+        mainHandler.removeCallbacks(r)
+        mainHandler.postDelayed(r, delayMs)
+        try {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + delayMs, timerIntent(action))
+        } catch (_: Exception) {}
+    }
+    private fun cancelTimer(r: Runnable, action: String) {
+        mainHandler.removeCallbacks(r)
+        try { alarmManager.cancel(timerIntent(action)) } catch (_: Exception) {}
+    }
+    private val timerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val r = when (intent?.action) {
+                ACTION_STILL_CHECK -> stillCheck
+                ACTION_LOW_POWER -> switchToLowPower
+                else -> return
+            }
+            mainHandler.removeCallbacks(r)
+            r.run()
+        }
+    }
+
     /** 끝났지만 아직 기록하지 않은 체류 — 곧이어 근처에서 다시 체류하면 합친다. */
     private class PendingStay(val loc: Location, val startMs: Long, val endMs: Long, val lastFixMs: Long) {
         var checked = false // 체류 직후 첫 위치로 '끊긴 채 이동' 여부를 확인했는지
@@ -166,7 +200,7 @@ class LocationTrackingService : Service() {
                 val need = if (filter.speedTier >= 2) STILL_ENTER_FAST_MS else STILL_ENTER_MS
                 val elapsed = SystemClock.elapsedRealtime() - anchorSinceMs
                 if (elapsed >= need) enterStill(confirmed = false)
-                else if (elapsed >= STILL_ENTER_MS) mainHandler.postDelayed(stillCheck, need - elapsed)
+                else if (elapsed >= STILL_ENTER_MS) postTimer(stillCheck, ACTION_STILL_CHECK, need - elapsed)
             }
         }
         val flush = try { fusedClient?.flushLocations() } catch (_: Exception) { null }
@@ -258,8 +292,7 @@ class LocationTrackingService : Service() {
             anchorSinceMs = location.elapsedRealtimeNanos / 1_000_000L
             anchorSinceWallMs = location.time
             anchorLastFixWallMs = location.time
-            mainHandler.removeCallbacks(stillCheck)
-            mainHandler.postDelayed(stillCheck,
+            postTimer(stillCheck, ACTION_STILL_CHECK,
                 (STILL_ENTER_MS - (SystemClock.elapsedRealtime() - anchorSinceMs)).coerceAtLeast(0L))
             return
         }
@@ -280,7 +313,7 @@ class LocationTrackingService : Service() {
         if (isStill) return
         isStill = true
         filter.flush() // 머무는 곳의 마지막 점을 확정
-        mainHandler.removeCallbacks(stillCheck)
+        cancelTimer(stillCheck, ACTION_STILL_CHECK)
         // 체류 시작 = 기준점에 도착한 시각(정지 판정까지 기다린 3분 포함).
         stillStartWallMs = if (anchorSinceWallMs > 0L) anchorSinceWallMs else System.currentTimeMillis()
         // 직전 체류가 방금 끝났고 가까우면 이어서 하나의 체류로.
@@ -309,7 +342,7 @@ class LocationTrackingService : Service() {
             // 확인한다(실내면 곧 제자리 위치가 와서 저전력으로 바뀌고, 지하철이면 역마다 위치를 받는다).
             if (!wasRiding) { stillProbing = true; requestStillProbe() }
             stillUnconfirmed = true
-            mainHandler.postDelayed(switchToLowPower, STILL_CONFIRM_MS)
+            postTimer(switchToLowPower, ACTION_LOW_POWER, STILL_CONFIRM_MS)
         }
         // 움직임 감지 센서로 즉시 복귀(일회성 트리거)
         significantMotion?.let { sensorManager?.requestTriggerSensor(motionListener, it) }
@@ -331,7 +364,7 @@ class LocationTrackingService : Service() {
     private fun requestStillLowPower() {
         stillUnconfirmed = false
         stillProbing = false
-        mainHandler.removeCallbacks(switchToLowPower)
+        cancelTimer(switchToLowPower, ACTION_LOW_POWER)
         val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, STILL_INTERVAL_MS)
             .setMinUpdateDistanceMeters(STILL_RADIUS_M)
             .setWaitForAccurateLocation(false)
@@ -348,7 +381,7 @@ class LocationTrackingService : Service() {
         isStill = false
         stillUnconfirmed = false
         stillProbing = false
-        mainHandler.removeCallbacks(switchToLowPower)
+        cancelTimer(switchToLowPower, ACTION_LOW_POWER)
         significantMotion?.let { sensorManager?.cancelTriggerSensor(motionListener, it) }
         anchorLocation = null
         try {
@@ -488,6 +521,13 @@ class LocationTrackingService : Service() {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(dateChangedReceiver, filter)
         }
+        val timerFilter = IntentFilter().apply { addAction(ACTION_STILL_CHECK); addAction(ACTION_LOW_POWER) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(timerReceiver, timerFilter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(timerReceiver, timerFilter)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -523,7 +563,7 @@ class LocationTrackingService : Service() {
         isStill = false
         stillUnconfirmed = false
         stillProbing = false
-        mainHandler.removeCallbacks(switchToLowPower)
+        cancelTimer(switchToLowPower, ACTION_LOW_POWER)
         anchorLocation = null
         try {
             fusedClient?.requestLocationUpdates(movingRequest(), locationCallback, Looper.getMainLooper())
@@ -535,14 +575,15 @@ class LocationTrackingService : Service() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
-        mainHandler.removeCallbacks(stillCheck)
-        mainHandler.removeCallbacks(switchToLowPower)
+        cancelTimer(stillCheck, ACTION_STILL_CHECK)
+        cancelTimer(switchToLowPower, ACTION_LOW_POWER)
         if (isStill) { try { finalizeStay() } catch (_: Exception) {} }
         try { flushPendingStay() } catch (_: Exception) {}
         try { filter.flush() } catch (_: Exception) {}
         try { fusedClient?.removeLocationUpdates(locationCallback) } catch (_: Exception) {}
         try { significantMotion?.let { sensorManager?.cancelTriggerSensor(motionListener, it) } } catch (_: Exception) {}
         try { unregisterReceiver(dateChangedReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(timerReceiver) } catch (_: Exception) {}
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(PREFS_ACTIVE_KEY, false).apply()
         // 경로 기록 종료 = 낚시 종료로 보고 그날 메모에 조과 요약 기록(조과 0이면 생략).
