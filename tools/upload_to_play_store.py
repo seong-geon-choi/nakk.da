@@ -137,14 +137,31 @@ def main() -> int:
         help="스크린샷 언어 코드(기본 ko-KR)",
     )
     ap.add_argument(
+        "--screenshot-set",
+        nargs="+",
+        action="append",
+        default=None,
+        metavar=("TYPE", "FILE"),
+        help="종류별 스크린샷 묶음: --screenshot-set phoneScreenshots a.png b.png. 여러 번 지정해 "
+             "폰·워치 스크린샷을 한 edit에 함께 올린다(--screenshot-lang·--replace-screenshots 적용).",
+    )
+    ap.add_argument(
         "--replace-screenshots",
         action="store_true",
         help="--screenshot을 올리기 전에 같은 종류·언어의 기존 스크린샷을 모두 지운다"
              "(예: 네모난 옛 워치 스크린샷 교체). 같은 edit에서 처리돼 제출이 나뉘지 않는다.",
     )
     args = ap.parse_args()
-    if args.replace_screenshots and not args.screenshot:
-        sys.exit("[오류] --replace-screenshots는 새 --screenshot과 함께 써야 합니다(스크린샷이 0장이 됨).")
+    # (종류, [파일...]) 묶음으로 정리: --screenshot은 --screenshot-type 한 묶음, --screenshot-set은 각각.
+    shot_sets = []
+    if args.screenshot:
+        shot_sets.append((args.screenshot_type, args.screenshot))
+    for group in (args.screenshot_set or []):
+        if len(group) < 2:
+            sys.exit("[오류] --screenshot-set은 종류 뒤에 파일을 1개 이상 적어야 합니다.")
+        shot_sets.append((group[0], group[1:]))
+    if args.replace_screenshots and not shot_sets:
+        sys.exit("[오류] --replace-screenshots는 새 스크린샷과 함께 써야 합니다(스크린샷이 0장이 됨).")
 
     # 등록정보는 업로드 전에 읽고 글자 수를 검사한다(초과면 아무것도 올리지 않음).
     listing = None
@@ -236,25 +253,25 @@ def main() -> int:
         ).execute()
         print(f"[3/4] 트랙 할당: {args.track} (status={args.status})")
 
-        if args.replace_screenshots:
-            edits.images().deleteall(
-                packageName=args.package,
-                editId=edit_id,
-                language=args.screenshot_lang,
-                imageType=args.screenshot_type,
-            ).execute()
-            print(f"      기존 스크린샷 삭제({args.screenshot_type}/{args.screenshot_lang})")
-
-        for shot in (args.screenshot or []):
-            mime = "image/jpeg" if shot.lower().endswith((".jpg", ".jpeg")) else "image/png"
-            edits.images().upload(
-                packageName=args.package,
-                editId=edit_id,
-                language=args.screenshot_lang,
-                imageType=args.screenshot_type,
-                media_body=MediaFileUpload(shot, mimetype=mime, resumable=False),
-            ).execute()
-            print(f"      스크린샷 등록({args.screenshot_type}/{args.screenshot_lang}): {shot}")
+        for shot_type, shots in shot_sets:
+            if args.replace_screenshots:
+                edits.images().deleteall(
+                    packageName=args.package,
+                    editId=edit_id,
+                    language=args.screenshot_lang,
+                    imageType=shot_type,
+                ).execute()
+                print(f"      기존 스크린샷 삭제({shot_type}/{args.screenshot_lang})")
+            for shot in shots:
+                mime = "image/jpeg" if shot.lower().endswith((".jpg", ".jpeg")) else "image/png"
+                edits.images().upload(
+                    packageName=args.package,
+                    editId=edit_id,
+                    language=args.screenshot_lang,
+                    imageType=shot_type,
+                    media_body=MediaFileUpload(shot, mimetype=mime, resumable=False),
+                ).execute()
+                print(f"      스크린샷 등록({shot_type}/{args.screenshot_lang}): {shot}")
 
         if listing is not None:
             edits.listings().update(
